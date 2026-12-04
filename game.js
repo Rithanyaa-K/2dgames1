@@ -20,8 +20,14 @@
   const DESTINATION_RADIUS = 56;
   const PATH_CORRIDOR_RADIUS = 115;
 
+  const RIVER_CENTER_BASE = 640;
+  const RIVER_HALF_WIDTH = 270;
+  const RIVER_MIN_Y = 205;
+  const STONE_STAND_PADDING = 14;
+
   const LEVEL_CONFIGS = [
     {
+      type: "path",
       name: "Level 1 — Twilight Trail",
       shortName: "Twilight Trail",
       startPoint: { x: 310, y: 535 },
@@ -36,6 +42,7 @@
       destination: { x: 1120, y: 210 },
     },
     {
+      type: "path",
       name: "Level 2 — Moonlit Canopy",
       shortName: "Moonlit Canopy",
       startPoint: { x: 180, y: 610 },
@@ -48,6 +55,31 @@
         { x: 1070, y: 355 },
       ],
       destination: { x: 1150, y: 195 },
+    },
+    {
+      type: "river",
+      name: "Level 3 — Enchanted River",
+      shortName: "Enchanted River",
+      startPoint: { x: 225, y: 470 },
+      safeStones: [
+        { x: 375, y: 470, radius: 38 },
+        { x: 445, y: 430, radius: 36 },
+        { x: 515, y: 475, radius: 36 },
+        { x: 588, y: 425, radius: 36 },
+        { x: 660, y: 468, radius: 36 },
+        { x: 732, y: 418, radius: 36 },
+        { x: 805, y: 462, radius: 36 },
+        { x: 875, y: 448, radius: 38 },
+      ],
+      decoyStones: [
+        { x: 425, y: 560, radius: 32 },
+        { x: 505, y: 345, radius: 32 },
+        { x: 595, y: 555, radius: 32 },
+        { x: 675, y: 330, radius: 32 },
+        { x: 755, y: 550, radius: 32 },
+        { x: 835, y: 340, radius: 32 },
+      ],
+      destination: { x: 1095, y: 455 },
     },
   ];
 
@@ -95,6 +127,7 @@
   const ctx = canvas.getContext("2d");
   const startScreen = document.getElementById("startScreen");
   const startButton = document.getElementById("startButton");
+  const riverStartButton = document.getElementById("riverStartButton");
   const gameHud = document.getElementById("gameHud");
   const hudLevelLabel = document.getElementById("hudLevelLabel");
   const hudProgressLabel = document.getElementById("hudProgressLabel");
@@ -132,6 +165,10 @@
     },
     magicalLights: [],
     obstacles: [],
+    forestObstacles: [],
+    riverObstacles: [],
+    riverForest: null,
+    river: null,
     navigation: null,
     forest: null,
   };
@@ -322,8 +359,254 @@
     return Math.hypot(px - closestX, py - closestY);
   }
 
+  function getCurrentLevelConfig() {
+    return LEVEL_CONFIGS[state.levelIndex] || LEVEL_CONFIGS[0];
+  }
+
+  function isRiverLevel() {
+    return getCurrentLevelConfig().type === "river";
+  }
+
+  function getRiverBoundsAtY(y) {
+    const curveOffset = Math.sin(y * 0.0085) * 32;
+    const centerX = RIVER_CENTER_BASE + curveOffset;
+    return {
+      left: centerX - RIVER_HALF_WIDTH,
+      right: centerX + RIVER_HALF_WIDTH,
+    };
+  }
+
+  function isPointInRiver(x, y) {
+    const bounds = getRiverBoundsAtY(y);
+    return x >= bounds.left && x <= bounds.right;
+  }
+
+  function createRiverPuzzle(levelIndex) {
+    const config = LEVEL_CONFIGS[levelIndex];
+    const safeStones = config.safeStones.map((stone, index) => ({
+      index,
+      x: stone.x,
+      y: stone.y,
+      radius: stone.radius,
+      kind: "safe",
+      activated: false,
+      glowProgress: 0,
+      pulsePhase: index * 0.85,
+    }));
+
+    const decoyStones = config.decoyStones.map((stone, index) => ({
+      index,
+      x: stone.x,
+      y: stone.y,
+      radius: stone.radius,
+      kind: "decoy",
+      warningFlash: 0,
+      wobbleTimer: 0,
+      pulsePhase: index * 1.1,
+    }));
+
+    const surfaceRipples = Array.from({ length: 16 }, (_, index) => ({
+      y: 220 + ((index * 53) % 470),
+      offsetRatio: ((index * 37) % 100) / 100,
+      phase: index * 0.9,
+      speed: 0.45 + (index % 4) * 0.12,
+      maxRadius: 16 + (index % 3) * 6,
+    }));
+
+    const splashDroplets = Array.from({ length: 14 }, (_, index) => ({
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      size: 2 + (index % 3) * 1.1,
+      alpha: 0,
+    }));
+
+    return {
+      levelIndex,
+      levelName: config.name,
+      shortName: config.shortName,
+      startPoint: { ...config.startPoint },
+      safeStones,
+      decoyStones,
+      activeStoneIndex: 0,
+      destination: {
+        x: config.destination.x,
+        y: config.destination.y,
+        unlocked: false,
+        unlockProgress: 0,
+        warningFlash: 0,
+      },
+      surfaceRipples,
+      splash: {
+        active: false,
+        x: 0,
+        y: 0,
+        timer: 0,
+        duration: 0.65,
+        reason: "water",
+        droplets: splashDroplets,
+      },
+      warningTimer: 0,
+      warningReason: "",
+      respawnFlash: 0,
+    };
+  }
+
+  function triggerWaterSplash(x, y, reason) {
+    const river = state.river;
+    if (!river || river.splash.active) {
+      return;
+    }
+
+    const { splash } = river;
+    splash.active = true;
+    splash.x = x;
+    splash.y = y;
+    splash.timer = 0;
+    splash.reason = reason;
+    river.warningTimer = 1.8;
+    river.warningReason = reason;
+    clearInputState();
+
+    const count = splash.droplets.length;
+    for (let i = 0; i < count; i += 1) {
+      const droplet = splash.droplets[i];
+      const angle = (i / count) * Math.PI * 2;
+      const speed = 55 + (i % 4) * 28;
+      droplet.x = x;
+      droplet.y = y;
+      droplet.vx = Math.cos(angle) * speed;
+      droplet.vy = Math.sin(angle) * speed * 0.6 - 55;
+      droplet.alpha = 1;
+    }
+
+    updateHudStatus();
+  }
+
+  function checkSteppingStones(footX, footY) {
+    const river = state.river;
+    if (!river) {
+      return { onSafeStone: false };
+    }
+
+    // 1. Check safe stepping stones first
+    for (const stone of river.safeStones) {
+      const dist = Math.hypot(footX - stone.x, footY - stone.y);
+      if (dist <= stone.radius + STONE_STAND_PADDING) {
+        if (stone.index === river.activeStoneIndex) {
+          stone.activated = true;
+          river.activeStoneIndex += 1;
+          river.warningTimer = 0;
+          if (river.activeStoneIndex >= river.safeStones.length) {
+            river.destination.unlocked = true;
+          }
+        }
+        return { onSafeStone: true };
+      }
+    }
+
+    // 2. Check incorrect/decoy stones
+    for (const decoy of river.decoyStones) {
+      const dist = Math.hypot(footX - decoy.x, footY - decoy.y);
+      if (dist <= decoy.radius + 8) {
+        decoy.warningFlash = 1;
+        decoy.wobbleTimer = 0.45;
+        return { onSafeStone: false, hitDecoy: true };
+      }
+    }
+
+    return { onSafeStone: false, hitDecoy: false };
+  }
+
+  function updateRiverPuzzle(dt) {
+    const river = state.river;
+    if (!river) {
+      return;
+    }
+
+    const smoothRate = Math.min(1, dt * 6);
+    for (const stone of river.safeStones) {
+      const target = stone.activated ? 1 : 0;
+      stone.glowProgress += (target - stone.glowProgress) * smoothRate;
+    }
+    for (const decoy of river.decoyStones) {
+      decoy.warningFlash = Math.max(0, decoy.warningFlash - dt * 1.5);
+      decoy.wobbleTimer = Math.max(0, decoy.wobbleTimer - dt);
+    }
+
+    const targetUnlock = river.destination.unlocked ? 1 : 0;
+    river.destination.unlockProgress +=
+      (targetUnlock - river.destination.unlockProgress) * smoothRate;
+    river.destination.warningFlash = Math.max(0, river.destination.warningFlash - dt * 1.5);
+    river.warningTimer = Math.max(0, river.warningTimer - dt);
+    river.respawnFlash = Math.max(0, river.respawnFlash - dt * 1.6);
+
+    if (river.splash.active) {
+      river.splash.timer += dt;
+      for (const droplet of river.splash.droplets) {
+        droplet.x += droplet.vx * dt;
+        droplet.y += droplet.vy * dt;
+        droplet.vy += 210 * dt;
+        droplet.alpha = Math.max(0, 1 - river.splash.timer / river.splash.duration);
+      }
+
+      if (river.splash.timer >= river.splash.duration) {
+        river.splash.active = false;
+        state.player.x = river.startPoint.x;
+        state.player.y = river.startPoint.y;
+        state.player.facing = "right";
+        river.respawnFlash = 1;
+        clearInputState();
+        updateHudStatus();
+      }
+      return;
+    }
+
+    if (!state.started || state.levelCompleted) {
+      return;
+    }
+
+    const footX = state.player.x;
+    const footY = state.player.y + 6;
+    const stoneStatus = checkSteppingStones(footX, footY);
+
+    if (stoneStatus.hitDecoy) {
+      triggerWaterSplash(footX, footY, "incorrect-stone");
+      return;
+    }
+
+    const bounds = getRiverBoundsAtY(footY);
+    if (!stoneStatus.onSafeStone && footX >= bounds.left && footX <= bounds.right) {
+      triggerWaterSplash(footX, footY, "water");
+      return;
+    }
+
+    // Prevent bypassing the stones onto the eastern bank before completing the sequence
+    if (!river.destination.unlocked && footX > bounds.right) {
+      state.player.x = river.startPoint.x;
+      state.player.y = river.startPoint.y;
+      river.warningTimer = 1.8;
+      river.warningReason = "incomplete";
+    }
+
+    if (
+      river.destination.unlocked &&
+      Math.hypot(state.player.x - river.destination.x, state.player.y - river.destination.y) <=
+        DESTINATION_RADIUS
+    ) {
+      completeCurrentLevel();
+      return;
+    }
+
+    updateHudStatus();
+  }
+
   function createNavigationPath(levelIndex) {
     const config = LEVEL_CONFIGS[levelIndex] || LEVEL_CONFIGS[0];
+    if (config.type === "river") {
+      return null;
+    }
     const nodes = config.waypoints.map((point, index) => ({
       id: index,
       x: point.x,
@@ -458,6 +741,52 @@
   };
 
   function updateHudStatus() {
+    if (isRiverLevel() && state.river) {
+      const river = state.river;
+      const levelText = river.levelName;
+      const progressText = `Stones: ${river.activeStoneIndex} / ${river.safeStones.length}`;
+      let routeMode = "normal";
+      let routeText = `Step onto glowing stone ${river.activeStoneIndex + 1} of ${river.safeStones.length}`;
+
+      if (state.levelCompleted) {
+        routeMode = "is-ready";
+        routeText = "River crossed!";
+      } else if (river.splash.active || river.warningTimer > 0) {
+        routeMode = "is-off-path";
+        if (river.warningReason === "incorrect-stone") {
+          routeText = "Unstable stone! Follow the magical cyan light";
+        } else if (river.warningReason === "incomplete") {
+          routeText = "Cross using all glowing stepping stones first";
+        } else {
+          routeText = "Fell into the river — progress preserved";
+        }
+      } else if (river.destination.unlocked) {
+        routeMode = "is-ready";
+        routeText = "River crossed — enter the glowing marker";
+      }
+
+      if (hudCache.level !== levelText) {
+        hudLevelLabel.textContent = levelText;
+        hudCache.level = levelText;
+      }
+      if (hudCache.progress !== progressText) {
+        hudProgressLabel.textContent = progressText;
+        hudCache.progress = progressText;
+      }
+      if (hudCache.routeText !== routeText) {
+        hudRouteLabel.textContent = routeText;
+        hudCache.routeText = routeText;
+      }
+      if (hudCache.routeMode !== routeMode) {
+        hudRouteBadge.classList.remove("is-off-path", "is-ready");
+        if (routeMode !== "normal") {
+          hudRouteBadge.classList.add(routeMode);
+        }
+        hudCache.routeMode = routeMode;
+      }
+      return;
+    }
+
     const nav = state.navigation;
     if (!nav) {
       return;
@@ -510,28 +839,30 @@
     state.levelCompleted = true;
     clearInputState();
 
+    const config = getCurrentLevelConfig();
     const hasNextLevel = state.levelIndex + 1 < LEVEL_CONFIGS.length;
     if (hasNextLevel) {
       state.unlockedLevel = Math.max(state.unlockedLevel, state.levelIndex + 1);
     }
 
     const nextConfig = hasNextLevel ? LEVEL_CONFIGS[state.levelIndex + 1] : null;
-    completionEyebrow.textContent = state.navigation.levelName;
-    completionTitle.textContent = "Destination Reached";
-    completionMessage.textContent = hasNextLevel
-      ? `You activated all ${state.navigation.nodes.length} magical lights along the route and reached the glowing marker.`
-      : "You mastered every forest navigation trail and followed the magical lights to each destination.";
+    completionEyebrow.textContent = config.name;
 
-    if (hasNextLevel && nextConfig) {
-      unlockNotice.textContent = `Next Level Unlocked: ${nextConfig.shortName}`;
+    if (config.type === "river") {
+      completionTitle.textContent = "River Crossed!";
+      completionMessage.textContent =
+        "You followed the magical lights across every safe stepping stone and reached the eastern bank.";
+      unlockNotice.textContent = "Next Area Unlocked: Hidden Cave Approach";
+      unlockNotice.classList.remove("is-hidden");
+      nextLevelButton.textContent = "Play From Level 1";
+      nextLevelButton.dataset.action = "restart-all";
+    } else {
+      completionTitle.textContent = "Destination Reached";
+      completionMessage.textContent = `You activated all ${state.navigation.nodes.length} magical lights along the route and reached the glowing marker.`;
+      unlockNotice.textContent = `Next Area Unlocked: ${nextConfig.shortName}`;
       unlockNotice.classList.remove("is-hidden");
       nextLevelButton.textContent = `Play ${nextConfig.shortName}`;
       nextLevelButton.dataset.action = "next";
-    } else {
-      unlockNotice.textContent = "All Phase 4 Navigation Levels Complete";
-      unlockNotice.classList.remove("is-hidden");
-      nextLevelButton.textContent = "Play Level 1";
-      nextLevelButton.dataset.action = "restart-all";
     }
 
     updateHudStatus();
@@ -542,10 +873,22 @@
     const safeIndex = clamp(levelIndex, 0, LEVEL_CONFIGS.length - 1);
     state.levelIndex = safeIndex;
     state.levelCompleted = false;
-    state.navigation = createNavigationPath(safeIndex);
 
-    state.player.x = state.navigation.startPoint.x;
-    state.player.y = state.navigation.startPoint.y;
+    const config = LEVEL_CONFIGS[safeIndex];
+    if (config.type === "river") {
+      state.navigation = null;
+      state.river = createRiverPuzzle(safeIndex);
+      state.obstacles = state.riverObstacles;
+      state.player.x = state.river.startPoint.x;
+      state.player.y = state.river.startPoint.y;
+    } else {
+      state.river = null;
+      state.navigation = createNavigationPath(safeIndex);
+      state.obstacles = state.forestObstacles;
+      state.player.x = state.navigation.startPoint.x;
+      state.player.y = state.navigation.startPoint.y;
+    }
+
     state.player.facing = "right";
     state.player.isMoving = false;
     state.player.walkCycle = 0;
@@ -742,13 +1085,12 @@
     ctx.restore();
   }
 
-  function drawDestinationMarker(timeSec) {
-    const nav = state.navigation;
-    if (!nav) {
+  function drawDestinationMarker(destination, timeSec) {
+    if (!destination) {
       return;
     }
 
-    const { x, y, unlocked, unlockProgress, warningFlash } = nav.destination;
+    const { x, y, unlocked, unlockProgress, warningFlash } = destination;
     const pulse = 0.88 + Math.sin(timeSec * 2.8) * 0.12;
 
     ctx.save();
@@ -852,16 +1194,51 @@
       drawNavigationNode(nav.nodes[i], i === nav.activeIndex, timeSec);
     }
 
-    drawDestinationMarker(timeSec);
+    drawDestinationMarker(nav.destination, timeSec);
+  }
+
+  function getDirectionTarget() {
+    if (isRiverLevel() && state.river) {
+      const river = state.river;
+      if (river.activeStoneIndex < river.safeStones.length) {
+        return {
+          point: river.safeStones[river.activeStoneIndex],
+          isOffPath: river.warningTimer > 0,
+          offPathIntensity: river.warningTimer > 0 ? 1 : 0,
+        };
+      }
+      return {
+        point: river.destination,
+        isOffPath: false,
+        offPathIntensity: 0,
+      };
+    }
+
+    const nav = state.navigation;
+    if (!nav) {
+      return null;
+    }
+    return {
+      point: getActiveTargetPoint(nav),
+      isOffPath: nav.offPathIntensity > 0.25,
+      offPathIntensity: nav.offPathIntensity,
+    };
   }
 
   function drawDirectionIndicator(timeSec) {
-    const nav = state.navigation;
-    if (!state.started || state.levelCompleted || !nav) {
+    if (!state.started || state.levelCompleted) {
+      return;
+    }
+    if (state.river && state.river.splash.active) {
       return;
     }
 
-    const target = getActiveTargetPoint(nav);
+    const targetInfo = getDirectionTarget();
+    if (!targetInfo) {
+      return;
+    }
+
+    const target = targetInfo.point;
     const px = state.player.x;
     const py = state.player.y - 16;
     const dx = target.x - px;
@@ -875,13 +1252,13 @@
     const indicatorDist = 42 + Math.sin(timeSec * 4) * 2.5;
     const ix = px + Math.cos(angle) * indicatorDist;
     const iy = py + Math.sin(angle) * indicatorDist;
-    const offPath = nav.offPathIntensity > 0.25;
+    const offPath = targetInfo.isOffPath;
 
     ctx.save();
 
     // Off-path gentle warning ring around explorer
     if (offPath) {
-      ctx.strokeStyle = `rgba(251, 191, 36, ${0.42 * nav.offPathIntensity})`;
+      ctx.strokeStyle = `rgba(251, 191, 36, ${0.42 * targetInfo.offPathIntensity})`;
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 6]);
       ctx.beginPath();
@@ -1018,6 +1395,84 @@
       glowingFlowers,
       mushroomClusters,
       motes,
+    };
+  }
+
+  function createRiverbankForestData() {
+    const farTrees = [
+      { x: 75, y: 210, height: 210, width: 105, layer: "far", variant: "pine", swayPhase: 0.4, swayAmount: 1.2 },
+      { x: 225, y: 205, height: 220, width: 110, layer: "far", variant: "willow", swayPhase: 1.2, swayAmount: 1.4 },
+      { x: 1020, y: 205, height: 215, width: 108, layer: "far", variant: "ancient", swayPhase: 2.3, swayAmount: 1.1 },
+      { x: 1175, y: 212, height: 225, width: 115, layer: "far", variant: "pine", swayPhase: 3.1, swayAmount: 1.3 },
+    ];
+
+    const midTrees = [
+      { x: 85, y: 315, height: 280, width: 140, layer: "mid", variant: "pine", hasVines: true, swayPhase: 0.5, swayAmount: 2.2 },
+      { x: 110, y: 625, height: 310, width: 150, layer: "mid", variant: "willow", hasVines: true, swayPhase: 1.4, swayAmount: 2.5 },
+      { x: 255, y: 255, height: 245, width: 125, layer: "mid", variant: "ancient", hasVines: false, swayPhase: 2.2, swayAmount: 1.8 },
+      { x: 1045, y: 260, height: 255, width: 130, layer: "mid", variant: "ancient", hasVines: true, swayPhase: 3.0, swayAmount: 1.9 },
+      { x: 1180, y: 340, height: 295, width: 145, layer: "mid", variant: "pine", hasVines: false, swayPhase: 3.9, swayAmount: 2.3 },
+      { x: 1165, y: 620, height: 315, width: 155, layer: "mid", variant: "willow", hasVines: true, swayPhase: 4.6, swayAmount: 2.6 },
+    ];
+
+    const foreTrees = [
+      { x: -10, y: 615, height: 470, width: 210, layer: "fore", variant: "pine", hasVines: true, swayPhase: 0.6, swayAmount: 3.0 },
+      { x: 1285, y: 625, height: 485, width: 215, layer: "fore", variant: "willow", hasVines: true, swayPhase: 2.4, swayAmount: 3.2 },
+    ];
+
+    const bushes = [
+      { x: 105, y: 420, radius: 34, tone: "#0e3124", berries: true },
+      { x: 165, y: 645, radius: 34, tone: "#133d2d", berries: false },
+      { x: 1020, y: 615, radius: 36, tone: "#0c2b20", berries: true },
+      { x: 1190, y: 505, radius: 34, tone: "#154432", berries: true },
+    ];
+
+    const rocks = [
+      { x: 95, y: 515, width: 70, height: 38, moss: true },
+      { x: 260, y: 610, width: 66, height: 36, moss: true },
+      { x: 1005, y: 310, width: 62, height: 34, moss: true },
+      { x: 1140, y: 265, width: 72, height: 40, moss: false },
+    ];
+
+    const fallenLogs = [
+      { x1: 135, y1: 350, x2: 225, y2: 328, thickness: 22, moss: true },
+      { x1: 1045, y1: 585, x2: 1140, y2: 562, thickness: 24, moss: true },
+    ];
+
+    const plants = [
+      { x: 145, y: 475, blades: 5, scale: 0.95, phase: 0.5 },
+      { x: 290, y: 385, blades: 4, scale: 0.9, phase: 1.4 },
+      { x: 300, y: 550, blades: 5, scale: 1.0, phase: 2.3 },
+      { x: 965, y: 385, blades: 5, scale: 0.95, phase: 3.1 },
+      { x: 960, y: 530, blades: 4, scale: 0.9, phase: 4.0 },
+      { x: 1175, y: 430, blades: 5, scale: 1.0, phase: 4.8 },
+    ];
+
+    const glowingFlowers = [
+      { x: 132, y: 535, color: "cyan", scale: 1.0, phase: 0.4 },
+      { x: 280, y: 430, color: "blue", scale: 0.95, phase: 1.2 },
+      { x: 285, y: 530, color: "cyan", scale: 0.9, phase: 2.0 },
+      { x: 970, y: 410, color: "cyan", scale: 0.95, phase: 2.9 },
+      { x: 980, y: 515, color: "blue", scale: 0.9, phase: 3.7 },
+      { x: 1145, y: 405, color: "cyan", scale: 1.05, phase: 4.5 },
+    ];
+
+    const mushroomClusters = [
+      { x: 155, y: 660, count: 3, scale: 0.95 },
+      { x: 1095, y: 598, count: 3, scale: 1.0 },
+    ];
+
+    return {
+      farTrees,
+      midTrees,
+      foreTrees,
+      bushes,
+      rocks,
+      fallenLogs,
+      plants,
+      glowingFlowers,
+      mushroomClusters,
+      motes: state.forest.motes,
     };
   }
 
@@ -1483,6 +1938,314 @@
     ctx.restore();
   }
 
+  function drawRiverValleyGround() {
+    const floorGrad = ctx.createLinearGradient(0, 185, 0, WORLD.height);
+    floorGrad.addColorStop(0, "#081c16");
+    floorGrad.addColorStop(0.45, "#0c2920");
+    floorGrad.addColorStop(1, "#05140e");
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(-500, 185, WORLD.width + 1000, WORLD.height - 185 + 400);
+
+    // West bank starting aura
+    if (state.river) {
+      const start = state.river.startPoint;
+      const padGrad = ctx.createRadialGradient(start.x, start.y + 8, 8, start.x, start.y + 8, 95);
+      padGrad.addColorStop(0, "rgba(76, 232, 255, 0.16)");
+      padGrad.addColorStop(1, "rgba(10, 34, 25, 0)");
+      ctx.fillStyle = padGrad;
+      ctx.beginPath();
+      ctx.ellipse(start.x, start.y + 10, 95, 34, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function traceRiverPolygon(padding) {
+    const step = 18;
+    const minY = 185;
+    const maxY = WORLD.height + 20;
+
+    ctx.beginPath();
+    for (let y = minY; y <= maxY; y += step) {
+      const bounds = getRiverBoundsAtY(y);
+      const x = bounds.left - padding;
+      if (y === minY) {
+        ctx.moveTo(x, y);
+      } else {
+        ctx.lineTo(x, y);
+      }
+    }
+    for (let y = maxY; y >= minY; y -= step) {
+      const bounds = getRiverBoundsAtY(y);
+      ctx.lineTo(bounds.right + padding, y);
+    }
+    ctx.closePath();
+  }
+
+  function drawRiverEnvironment(timeSec) {
+    const river = state.river;
+    if (!river) {
+      return;
+    }
+
+    ctx.save();
+
+    // Mossy / damp shoreline rim
+    traceRiverPolygon(14);
+    ctx.fillStyle = "rgba(14, 52, 54, 0.85)";
+    ctx.fill();
+
+    // Main river body clipped for animated current streaks & reflections
+    traceRiverPolygon(0);
+    const waterGrad = ctx.createLinearGradient(340, 200, 940, 700);
+    waterGrad.addColorStop(0, "#06253b");
+    waterGrad.addColorStop(0.5, "#0b466b");
+    waterGrad.addColorStop(1, "#072f4a");
+    ctx.fillStyle = waterGrad;
+    ctx.fill();
+
+    ctx.save();
+    ctx.clip();
+
+    // Animated flowing current bands
+    const flowOffset = (timeSec * 48) % 90;
+    ctx.lineCap = "round";
+    for (let lane = -2; lane <= 2; lane += 1) {
+      const laneOffset = lane * 88;
+      ctx.strokeStyle = lane % 2 === 0
+        ? "rgba(96, 234, 255, 0.16)"
+        : "rgba(59, 130, 246, 0.18)";
+      ctx.lineWidth = lane === 0 ? 16 : 10;
+      ctx.setLineDash([44, 46]);
+      ctx.lineDashOffset = -flowOffset - lane * 20;
+      ctx.beginPath();
+      for (let y = 185; y <= WORLD.height + 20; y += 22) {
+        const bounds = getRiverBoundsAtY(y);
+        const cx = (bounds.left + bounds.right) * 0.5 + laneOffset + Math.sin(y * 0.02 + lane) * 10;
+        if (y === 185) {
+          ctx.moveTo(cx, y);
+        } else {
+          ctx.lineTo(cx, y);
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // Shimmering moon/cyan reflections on the water
+    for (let i = 0; i < 8; i += 1) {
+      const ry = ((210 + i * 68 + timeSec * 22) % 520) + 195;
+      const bounds = getRiverBoundsAtY(ry);
+      const rx = bounds.left + 75 + ((i * 83) % 390);
+      const shimmerAlpha = 0.12 + (Math.sin(timeSec * 2.5 + i) + 1) * 0.12;
+      ctx.strokeStyle = `rgba(176, 249, 255, ${shimmerAlpha})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(rx - 14, ry);
+      ctx.lineTo(rx + 14, ry);
+      ctx.stroke();
+    }
+
+    // Expanding surface ripples
+    for (const ripple of river.surfaceRipples) {
+      const progress = (timeSec * ripple.speed + ripple.phase) % 1;
+      const bounds = getRiverBoundsAtY(ripple.y);
+      const rx = bounds.left + 45 + ripple.offsetRatio * (RIVER_HALF_WIDTH * 2 - 90);
+      const radius = 4 + progress * ripple.maxRadius;
+      ctx.strokeStyle = `rgba(125, 244, 255, ${(1 - progress) * 0.34})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(rx, ripple.y, radius, radius * 0.45, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+
+    // Glowing cyan shoreline foam
+    ctx.strokeStyle = "rgba(103, 243, 255, 0.36)";
+    ctx.lineWidth = 2.2;
+    traceRiverPolygon(0);
+    ctx.stroke();
+
+    ctx.restore();
+  }
+
+  function drawSteppingStones(timeSec) {
+    const river = state.river;
+    if (!river) {
+      return;
+    }
+
+    // Draw subtle light bridge hints between activated stones and the next target stone
+    ctx.save();
+    for (let i = 0; i < river.safeStones.length - 1; i += 1) {
+      const a = river.safeStones[i];
+      const b = river.safeStones[i + 1];
+      if (i < river.activeStoneIndex - 1) {
+        ctx.strokeStyle = "rgba(94, 242, 255, 0.55)";
+        ctx.lineWidth = 3;
+      } else if (i === river.activeStoneIndex - 1) {
+        ctx.strokeStyle = "rgba(76, 232, 255, 0.42)";
+        ctx.lineWidth = 2.4;
+      } else {
+        continue;
+      }
+      ctx.setLineDash([6, 8]);
+      ctx.lineDashOffset = i === river.activeStoneIndex - 1 ? -timeSec * 24 : 0;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Decoy stones (darker slate, no cyan runes, amber flash if stepped on)
+    for (const decoy of river.decoyStones) {
+      const wobble = decoy.wobbleTimer > 0 ? Math.sin(timeSec * 45) * 3 : 0;
+      const dx = decoy.x + wobble;
+      const dy = decoy.y;
+
+      ctx.save();
+
+      ctx.strokeStyle = decoy.warningFlash > 0.05
+        ? `rgba(251, 191, 36, ${0.75 * decoy.warningFlash})`
+        : "rgba(96, 165, 250, 0.2)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(dx, dy + 4, decoy.radius + 5, (decoy.radius + 5) * 0.65, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const slateGrad = ctx.createRadialGradient(dx - 5, dy - 6, 4, dx, dy, decoy.radius);
+      slateGrad.addColorStop(0, "#23323b");
+      slateGrad.addColorStop(1, "#0f1920");
+      ctx.fillStyle = slateGrad;
+      ctx.beginPath();
+      ctx.ellipse(dx, dy, decoy.radius, decoy.radius * 0.72, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = decoy.warningFlash > 0.05
+        ? "rgba(251, 191, 36, 0.85)"
+        : "rgba(100, 116, 139, 0.35)";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.restore();
+    }
+
+    // Safe stepping stones with glowing cyan runes & active guide beacon
+    for (const stone of river.safeStones) {
+      const isTarget = stone.index === river.activeStoneIndex;
+      const pulse = 0.86 + Math.sin(timeSec * 3.4 + stone.pulsePhase) * 0.14;
+      const { x, y, radius, activated, glowProgress } = stone;
+
+      ctx.save();
+
+      ctx.strokeStyle = isTarget || activated
+        ? "rgba(103, 243, 255, 0.45)"
+        : "rgba(96, 165, 250, 0.28)";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 4, radius + 6, (radius + 6) * 0.68, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const stoneGrad = ctx.createRadialGradient(x - 6, y - 6, 4, x, y, radius);
+      stoneGrad.addColorStop(0, activated ? "#235764" : "#1c3c48");
+      stoneGrad.addColorStop(1, "#0d1f28");
+      ctx.fillStyle = stoneGrad;
+      ctx.beginPath();
+      ctx.ellipse(x, y, radius, radius * 0.74, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = activated
+        ? "rgba(134, 249, 255, 0.9)"
+        : isTarget
+          ? "rgba(76, 232, 255, 0.8)"
+          : "rgba(96, 165, 250, 0.42)";
+      ctx.lineWidth = isTarget || activated ? 2.2 : 1.5;
+      ctx.stroke();
+
+      ctx.strokeStyle = activated
+        ? `rgba(165, 251, 255, ${0.85 * glowProgress + 0.15})`
+        : isTarget
+          ? `rgba(94, 242, 255, ${0.75 * pulse})`
+          : "rgba(96, 165, 250, 0.3)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(x, y, radius * 0.56, radius * 0.4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (isTarget) {
+        ctx.globalCompositeOperation = "lighter";
+        const hoverY = y - 14 + Math.sin(timeSec * 3.5) * 4;
+        const orbGlow = ctx.createRadialGradient(x, hoverY, 2, x, hoverY, 34 * pulse);
+        orbGlow.addColorStop(0, "rgba(224, 253, 255, 0.95)");
+        orbGlow.addColorStop(0.4, "rgba(76, 232, 255, 0.55)");
+        orbGlow.addColorStop(1, "rgba(59, 130, 246, 0)");
+        ctx.fillStyle = orbGlow;
+        ctx.beginPath();
+        ctx.arc(x, hoverY, 34 * pulse, 0, Math.PI * 2);
+        ctx.fill();
+
+        const rippleProgress = (timeSec * 0.95) % 1;
+        ctx.strokeStyle = `rgba(116, 243, 255, ${(1 - rippleProgress) * 0.72})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(
+          x,
+          y,
+          radius + rippleProgress * 18,
+          (radius + rippleProgress * 18) * 0.7,
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.stroke();
+      } else if (glowProgress > 0.05) {
+        ctx.globalCompositeOperation = "lighter";
+        const litGlow = ctx.createRadialGradient(x, y, 2, x, y, radius * 1.15);
+        litGlow.addColorStop(0, `rgba(165, 251, 255, ${0.42 * glowProgress})`);
+        litGlow.addColorStop(1, "rgba(56, 189, 248, 0)");
+        ctx.fillStyle = litGlow;
+        ctx.beginPath();
+        ctx.arc(x, y, radius * 1.15, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.restore();
+    }
+  }
+
+  function drawWaterSplash() {
+    const river = state.river;
+    if (!river || !river.splash.active) {
+      return;
+    }
+
+    const { splash } = river;
+    const progress = Math.min(1, splash.timer / splash.duration);
+
+    ctx.save();
+
+    for (let r = 0; r < 2; r += 1) {
+      const ringRadius = 10 + progress * (44 + r * 20);
+      const alpha = (1 - progress) * (0.75 - r * 0.25);
+      ctx.strokeStyle = `rgba(165, 248, 255, ${alpha})`;
+      ctx.lineWidth = 2.4 - r * 0.8;
+      ctx.beginPath();
+      ctx.ellipse(splash.x, splash.y, ringRadius, ringRadius * 0.55, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    for (const droplet of splash.droplets) {
+      ctx.fillStyle = `rgba(186, 247, 255, ${droplet.alpha})`;
+      ctx.beginPath();
+      ctx.arc(droplet.x, droplet.y, droplet.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
   function drawGlowingMushrooms(cluster, time) {
     const pulse = 0.72 + Math.sin(time * 0.0025 + cluster.x) * 0.22;
 
@@ -1667,16 +2430,35 @@
   }
 
   function drawPlayer(player, time) {
+    const splash = state.river && state.river.splash.active ? state.river.splash : null;
+    const splashProgress = splash ? Math.min(1, splash.timer / splash.duration) : 0;
+    const splashAlpha = splash ? Math.max(0, 1 - splashProgress * 1.15) : 1;
+    const splashScale = splash ? 1 - splashProgress * 0.55 : 1;
+    const sinkY = splash ? splashProgress * 16 : 0;
+
+    if (splashAlpha <= 0.02) {
+      return;
+    }
+
     const stride = player.isMoving ? Math.sin(player.walkCycle) : 0;
     const bob = player.isMoving
       ? -Math.abs(Math.cos(player.walkCycle)) * 3.4
       : Math.sin(time * 0.003) * 2.2;
     const px = player.x;
-    const py = player.y + bob;
+    const py = player.y + bob + sinkY;
     const isSideView = player.facing === "left" || player.facing === "right";
     const dirScale = player.facing === "left" ? -1 : 1;
 
     ctx.save();
+    ctx.globalAlpha = splashAlpha;
+
+    if (state.river && state.river.respawnFlash > 0.02) {
+      ctx.strokeStyle = `rgba(116, 243, 255, ${0.7 * state.river.respawnFlash})`;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(px, player.y - 16, 30 + (1 - state.river.respawnFlash) * 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Ground shadow
     const shadowScale = 1 - Math.abs(bob) * 0.03;
@@ -1697,9 +2479,7 @@
     ctx.fill();
 
     ctx.translate(px, py);
-    if (isSideView) {
-      ctx.scale(dirScale, 1);
-    }
+    ctx.scale((isSideView ? dirScale : 1) * splashScale, splashScale);
 
     // Boots / legs with walking stride
     const leftLegX = isSideView ? -8 + stride * 5.5 : -9;
@@ -1847,6 +2627,9 @@
 
   function renderScene(time) {
     const timeSec = time * 0.001;
+    const riverMode = isRiverLevel() && state.river;
+    const activeForest = riverMode ? state.riverForest : state.forest;
+
     ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
     drawSkyAndMist(time);
 
@@ -1855,28 +2638,37 @@
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
 
-    drawClearingGround();
+    if (riverMode) {
+      drawRiverValleyGround();
+      drawRiverEnvironment(timeSec);
+      drawSteppingStones(timeSec);
+      drawDestinationMarker(state.river.destination, timeSec);
+    } else {
+      drawClearingGround();
+    }
 
-    for (const tree of state.forest.farTrees) {
+    for (const tree of activeForest.farTrees) {
       drawTree(tree, timeSec);
     }
 
-    drawNavigationPath(timeSec);
+    if (!riverMode) {
+      drawNavigationPath(timeSec);
+    }
 
     const ySortedItems = [
-      ...state.forest.midTrees.map((item) => ({ sortY: item.y, draw: () => drawTree(item, timeSec) })),
-      ...state.forest.bushes.map((item) => ({ sortY: item.y + 8, draw: () => drawBush(item) })),
-      ...state.forest.rocks.map((item) => ({ sortY: item.y, draw: () => drawRock(item) })),
-      ...state.forest.fallenLogs.map((item) => ({
+      ...activeForest.midTrees.map((item) => ({ sortY: item.y, draw: () => drawTree(item, timeSec) })),
+      ...activeForest.bushes.map((item) => ({ sortY: item.y + 8, draw: () => drawBush(item) })),
+      ...activeForest.rocks.map((item) => ({ sortY: item.y, draw: () => drawRock(item) })),
+      ...activeForest.fallenLogs.map((item) => ({
         sortY: Math.max(item.y1, item.y2),
         draw: () => drawFallenLog(item),
       })),
-      ...state.forest.plants.map((item) => ({ sortY: item.y, draw: () => drawPlant(item, timeSec) })),
-      ...state.forest.glowingFlowers.map((item) => ({
+      ...activeForest.plants.map((item) => ({ sortY: item.y, draw: () => drawPlant(item, timeSec) })),
+      ...activeForest.glowingFlowers.map((item) => ({
         sortY: item.y,
         draw: () => drawGlowingFlower(item, timeSec),
       })),
-      ...state.forest.mushroomClusters.map((item) => ({
+      ...activeForest.mushroomClusters.map((item) => ({
         sortY: item.y,
         draw: () => drawGlowingMushrooms(item, time),
       })),
@@ -1889,14 +2681,18 @@
     }
 
     drawObstacleFeedback();
-    drawMagicalLights(state.magicalLights, timeSec);
+    if (riverMode) {
+      drawWaterSplash();
+    } else {
+      drawMagicalLights(state.magicalLights, timeSec);
+    }
     drawDirectionIndicator(timeSec);
 
-    for (const tree of state.forest.foreTrees) {
+    for (const tree of activeForest.foreTrees) {
       drawTree(tree, timeSec);
     }
 
-    drawAmbientMotes(state.forest.motes, time);
+    drawAmbientMotes(activeForest.motes, time);
     ctx.restore();
   }
 
@@ -1970,7 +2766,7 @@
   function updatePlayer(dt) {
     const { player } = state;
 
-    if (!state.started || state.levelCompleted) {
+    if (!state.started || state.levelCompleted || (state.river && state.river.splash.active)) {
       player.isMoving = false;
       return;
     }
@@ -1983,6 +2779,7 @@
       return;
     }
 
+    const minY = isRiverLevel() ? RIVER_MIN_Y : PLAYER_BOUNDS.minY;
     const nextX = clamp(
       player.x + vector.x * player.speed * dt,
       PLAYER_BOUNDS.minX,
@@ -1990,7 +2787,7 @@
     );
     const nextY = clamp(
       player.y + vector.y * player.speed * dt,
-      PLAYER_BOUNDS.minY,
+      minY,
       PLAYER_BOUNDS.maxY
     );
     const resolved = resolveObstacleCollisions(
@@ -2001,7 +2798,7 @@
     );
 
     player.x = resolved.x;
-    player.y = resolved.y;
+    player.y = clamp(resolved.y, minY, PLAYER_BOUNDS.maxY);
     player.facing = getNextFacing(vector.x, vector.y, player.facing);
     player.isMoving = true;
     player.walkCycle = (player.walkCycle + dt * 11) % (Math.PI * 2);
@@ -2016,22 +2813,28 @@
 
     updatePlayer(dt);
     updateEnvironment(dt);
-    updateNavigation(dt);
-    updateMagicalLights(dt, timestamp * 0.001);
+    if (isRiverLevel()) {
+      updateRiverPuzzle(dt);
+      state.player.nearLightStrength = 0;
+    } else {
+      updateNavigation(dt);
+      updateMagicalLights(dt, timestamp * 0.001);
+    }
     renderScene(timestamp);
     window.requestAnimationFrame(gameLoop);
   }
 
-  function startGame() {
-    if (state.started) {
-      return;
-    }
+  function startGame(levelIndex = 0) {
     clearInputState();
+    loadLevel(levelIndex);
     state.started = true;
     startScreen.classList.add("is-hidden");
     gameHud.classList.remove("is-hidden");
     updateHudStatus();
     startButton.blur();
+    if (riverStartButton) {
+      riverStartButton.blur();
+    }
   }
 
   function handleNextLevelClick() {
@@ -2057,7 +2860,10 @@
 
   function init() {
     state.forest = createForestData();
-    state.obstacles = createObstacles(state.forest);
+    state.riverForest = createRiverbankForestData();
+    state.forestObstacles = createObstacles(state.forest);
+    state.riverObstacles = createObstacles(state.riverForest);
+    state.obstacles = state.forestObstacles;
     state.magicalLights = createMagicalLights();
     state.navigation = createNavigationPath(0);
     resizeCanvas();
@@ -2067,7 +2873,10 @@
     window.addEventListener("keyup", handleKeyUp);
     window.addEventListener("blur", clearInputState);
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    startButton.addEventListener("click", startGame);
+    startButton.addEventListener("click", () => startGame(0));
+    if (riverStartButton) {
+      riverStartButton.addEventListener("click", () => startGame(2));
+    }
     nextLevelButton.addEventListener("click", handleNextLevelClick);
     replayButton.addEventListener("click", handleReplayClick);
 

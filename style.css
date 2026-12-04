@@ -110,6 +110,13 @@ body {
   color: var(--text-muted);
 }
 
+.start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
 .start-btn {
   display: inline-flex;
   align-items: center;
