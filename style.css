@@ -151,6 +151,9 @@ body {
   position: absolute;
   top: 20px;
   left: 20px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
   z-index: 5;
   pointer-events: none;
   transition: opacity 0.45s ease;
@@ -179,4 +182,9 @@ body {
   border-radius: 50%;
   background: var(--cyan-glow);
   box-shadow: 0 0 10px var(--cyan-glow), 0 0 18px var(--blue-glow);
+}
+
+.hud-controls {
+  color: var(--text-muted);
+  border-color: rgba(88, 226, 255, 0.18);
 }

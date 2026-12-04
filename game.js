@@ -6,6 +6,32 @@
     height: 720,
   };
 
+  const PLAYER_BOUNDS = {
+    minX: 28,
+    maxX: WORLD.width - 28,
+    minY: 68,
+    maxY: WORLD.height - 18,
+  };
+
+  const KEY_TO_DIRECTION = {
+    KeyW: "up",
+    ArrowUp: "up",
+    w: "up",
+    arrowup: "up",
+    KeyS: "down",
+    ArrowDown: "down",
+    s: "down",
+    arrowdown: "down",
+    KeyA: "left",
+    ArrowLeft: "left",
+    a: "left",
+    arrowleft: "left",
+    KeyD: "right",
+    ArrowRight: "right",
+    d: "right",
+    arrowright: "right",
+  };
+
   const canvas = document.getElementById("gameCanvas");
   const ctx = canvas.getContext("2d");
   const startScreen = document.getElementById("startScreen");
@@ -17,10 +43,18 @@
     viewWidth: window.innerWidth,
     viewHeight: window.innerHeight,
     dpr: Math.min(window.devicePixelRatio || 1, 2),
+    lastTimestamp: null,
+    input: {
+      activeKeys: new Map(),
+    },
     player: {
       x: 310,
       y: 535,
       scale: 1,
+      speed: 225,
+      facing: "right",
+      isMoving: false,
+      walkCycle: 0,
     },
     forest: null,
   };
@@ -403,21 +437,27 @@
   }
 
   function drawPlayer(player, time) {
-    const bob = Math.sin(time * 0.003) * 2.2;
+    const stride = player.isMoving ? Math.sin(player.walkCycle) : 0;
+    const bob = player.isMoving
+      ? -Math.abs(Math.cos(player.walkCycle)) * 3.4
+      : Math.sin(time * 0.003) * 2.2;
     const px = player.x;
     const py = player.y + bob;
+    const isSideView = player.facing === "left" || player.facing === "right";
+    const dirScale = player.facing === "left" ? -1 : 1;
 
     ctx.save();
 
     // Ground shadow
+    const shadowScale = 1 - Math.abs(bob) * 0.03;
     ctx.fillStyle = "rgba(2, 8, 6, 0.55)";
     ctx.beginPath();
-    ctx.ellipse(px, player.y + 14, 22, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(px, player.y + 14, 22 * shadowScale, 7 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Subtle visibility aura around the explorer
     const aura = ctx.createRadialGradient(px, py - 24, 6, px, py - 24, 68);
-    aura.addColorStop(0, "rgba(96, 238, 255, 0.26)");
+    aura.addColorStop(0, "rgba(96, 238, 255, 0.28)");
     aura.addColorStop(0.55, "rgba(59, 130, 246, 0.12)");
     aura.addColorStop(1, "rgba(59, 130, 246, 0)");
     ctx.fillStyle = aura;
@@ -425,21 +465,32 @@
     ctx.arc(px, py - 24, 68, 0, Math.PI * 2);
     ctx.fill();
 
-    // Boots / legs
+    ctx.translate(px, py);
+    if (isSideView) {
+      ctx.scale(dirScale, 1);
+    }
+
+    // Boots / legs with walking stride
+    const leftLegX = isSideView ? -8 + stride * 5.5 : -9;
+    const rightLegX = isSideView ? 2 - stride * 5.5 : 2;
+    const leftLegY = isSideView ? -4 + Math.max(0, -stride) * 2 : -4 + stride * 3;
+    const rightLegY = isSideView ? -4 + Math.max(0, stride) * 2 : -4 - stride * 3;
+
     ctx.fillStyle = "#16242b";
-    ctx.fillRect(px - 9, py - 4, 7, 15);
-    ctx.fillRect(px + 2, py - 4, 7, 15);
+    ctx.fillRect(leftLegX, leftLegY, 7, 14);
+    ctx.fillRect(rightLegX, rightLegY, 7, 14);
 
     // Cloak body
-    const cloakGrad = ctx.createLinearGradient(px, py - 42, px, py + 4);
+    const cloakSway = isSideView ? stride * 1.8 : 0;
+    const cloakGrad = ctx.createLinearGradient(0, -42, 0, 4);
     cloakGrad.addColorStop(0, "#1c4b5c");
     cloakGrad.addColorStop(1, "#0f2733");
     ctx.fillStyle = cloakGrad;
     ctx.beginPath();
-    ctx.moveTo(px - 16, py + 4);
-    ctx.lineTo(px - 11, py - 34);
-    ctx.lineTo(px + 11, py - 34);
-    ctx.lineTo(px + 16, py + 4);
+    ctx.moveTo(-16 - cloakSway, 4);
+    ctx.lineTo(-11, -34);
+    ctx.lineTo(11, -34);
+    ctx.lineTo(16 - cloakSway, 4);
     ctx.closePath();
     ctx.fill();
 
@@ -448,35 +499,65 @@
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
+    // Back cloak seam when facing up
+    if (player.facing === "up") {
+      ctx.strokeStyle = "rgba(94, 238, 255, 0.45)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(0, -32);
+      ctx.lineTo(0, 3);
+      ctx.stroke();
+    }
+
     // Scarf / collar
     ctx.fillStyle = "#38bdf8";
     ctx.beginPath();
-    ctx.ellipse(px, py - 34, 11, 4.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -34, 11, 4.5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     // Head & hood
     ctx.fillStyle = "#183f4d";
     ctx.beginPath();
-    ctx.arc(px, py - 46, 12.5, 0, Math.PI * 2);
+    ctx.arc(0, -46, 12.5, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = "#74f3ff";
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Face visor / warm skin tone & bright eyes
-    ctx.fillStyle = "#d9f4f2";
-    ctx.beginPath();
-    ctx.arc(px + 2.5, py - 45.5, 6.8, -0.7, 1.3);
-    ctx.fill();
+    // Facial details based on facing direction
+    if (isSideView) {
+      ctx.fillStyle = "#d9f4f2";
+      ctx.beginPath();
+      ctx.arc(2.5, -45.5, 6.8, -0.7, 1.3);
+      ctx.fill();
 
-    ctx.fillStyle = "#082028";
-    ctx.beginPath();
-    ctx.arc(px + 5, py - 46, 1.4, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.fillStyle = "#082028";
+      ctx.beginPath();
+      ctx.arc(5, -46, 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (player.facing === "down") {
+      ctx.fillStyle = "#d9f4f2";
+      ctx.beginPath();
+      ctx.arc(0, -45, 7, 0.15, Math.PI - 0.15);
+      ctx.fill();
 
-    // Held cyan lantern
-    const lanternX = px + 18;
-    const lanternY = py - 18;
+      ctx.fillStyle = "#082028";
+      ctx.beginPath();
+      ctx.arc(-2.6, -45.5, 1.35, 0, Math.PI * 2);
+      ctx.arc(2.6, -45.5, 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // Facing up: hood highlight
+      ctx.strokeStyle = "rgba(116, 243, 255, 0.4)";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, -46, 7.5, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    }
+
+    // Held cyan lantern with subtle walk swing
+    const lanternX = (isSideView ? 18 : 16) + stride * 2;
+    const lanternY = -18 + Math.abs(stride) * 1.5;
     const lanternGlow = ctx.createRadialGradient(
       lanternX,
       lanternY,
@@ -497,7 +578,7 @@
     ctx.strokeStyle = "#29697d";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(px + 9, py - 28);
+    ctx.moveTo(9, -28);
     ctx.lineTo(lanternX, lanternY - 6);
     ctx.stroke();
 
@@ -570,7 +651,112 @@
     ctx.restore();
   }
 
+  function clamp(value, min, max) {
+    return Math.min(Math.max(value, min), max);
+  }
+
+  function resolveDirection(event) {
+    return KEY_TO_DIRECTION[event.code] || KEY_TO_DIRECTION[event.key.toLowerCase()] || null;
+  }
+
+  function handleKeyDown(event) {
+    const direction = resolveDirection(event);
+    if (!direction) {
+      return;
+    }
+
+    if (event.key.startsWith("Arrow")) {
+      event.preventDefault();
+    }
+
+    const token = event.code || event.key.toLowerCase();
+    state.input.activeKeys.set(token, direction);
+  }
+
+  function handleKeyUp(event) {
+    const token = event.code || event.key.toLowerCase();
+    state.input.activeKeys.delete(token);
+
+    const fallbackKey = event.key.toLowerCase();
+    if (state.input.activeKeys.has(fallbackKey)) {
+      state.input.activeKeys.delete(fallbackKey);
+    }
+  }
+
+  function clearInputState() {
+    state.input.activeKeys.clear();
+    state.player.isMoving = false;
+  }
+
+  function getMovementVector() {
+    const activeDirections = new Set(state.input.activeKeys.values());
+    let moveX = (activeDirections.has("right") ? 1 : 0) - (activeDirections.has("left") ? 1 : 0);
+    let moveY = (activeDirections.has("down") ? 1 : 0) - (activeDirections.has("up") ? 1 : 0);
+
+    if (moveX !== 0 && moveY !== 0) {
+      const diagonalScale = 1 / Math.SQRT2;
+      moveX *= diagonalScale;
+      moveY *= diagonalScale;
+    }
+
+    return { x: moveX, y: moveY };
+  }
+
+  function getNextFacing(moveX, moveY, currentFacing) {
+    if (moveX < 0) {
+      return "left";
+    }
+    if (moveX > 0) {
+      return "right";
+    }
+    if (moveY < 0) {
+      return "up";
+    }
+    if (moveY > 0) {
+      return "down";
+    }
+    return currentFacing;
+  }
+
+  function updatePlayer(dt) {
+    const { player } = state;
+
+    if (!state.started) {
+      player.isMoving = false;
+      return;
+    }
+
+    const vector = getMovementVector();
+    const isMoving = vector.x !== 0 || vector.y !== 0;
+
+    if (!isMoving) {
+      player.isMoving = false;
+      return;
+    }
+
+    player.x = clamp(
+      player.x + vector.x * player.speed * dt,
+      PLAYER_BOUNDS.minX,
+      PLAYER_BOUNDS.maxX
+    );
+    player.y = clamp(
+      player.y + vector.y * player.speed * dt,
+      PLAYER_BOUNDS.minY,
+      PLAYER_BOUNDS.maxY
+    );
+    player.facing = getNextFacing(vector.x, vector.y, player.facing);
+    player.isMoving = true;
+    player.walkCycle = (player.walkCycle + dt * 11) % (Math.PI * 2);
+  }
+
   function gameLoop(timestamp) {
+    if (state.lastTimestamp === null) {
+      state.lastTimestamp = timestamp;
+    }
+    const dt = Math.min((timestamp - state.lastTimestamp) / 1000, 0.05);
+    state.lastTimestamp = timestamp;
+
+    updatePlayer(dt);
     renderScene(timestamp);
     window.requestAnimationFrame(gameLoop);
   }
@@ -579,9 +765,17 @@
     if (state.started) {
       return;
     }
+    clearInputState();
     state.started = true;
     startScreen.classList.add("is-hidden");
     gameHud.classList.remove("is-hidden");
+    startButton.blur();
+  }
+
+  function handleVisibilityChange() {
+    if (document.hidden) {
+      clearInputState();
+    }
   }
 
   function init() {
@@ -589,6 +783,10 @@
     resizeCanvas();
 
     window.addEventListener("resize", resizeCanvas);
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    window.addEventListener("blur", clearInputState);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
     startButton.addEventListener("click", startGame);
 
     window.requestAnimationFrame(gameLoop);
