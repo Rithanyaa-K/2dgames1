@@ -188,3 +188,94 @@ body {
   color: var(--text-muted);
   border-color: rgba(88, 226, 255, 0.18);
 }
+
+.hud-route {
+  transition: border-color 0.25s ease, color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.hud-route.is-off-path {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.52);
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.24);
+}
+
+.hud-route.is-ready {
+  color: #a5f3fc;
+  border-color: rgba(76, 232, 255, 0.62);
+  box-shadow: 0 0 20px rgba(76, 232, 255, 0.28);
+}
+
+.completion-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(3, 10, 8, 0.72);
+  backdrop-filter: blur(5px);
+  transition: opacity 0.35s ease, visibility 0.35s ease;
+  z-index: 12;
+}
+
+.completion-screen.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.completion-card h2 {
+  margin-bottom: 14px;
+  font-size: clamp(1.75rem, 3.4vw, 2.3rem);
+  font-weight: 700;
+  color: #f0fdff;
+  text-shadow:
+    0 0 16px rgba(76, 232, 255, 0.45),
+    0 0 32px rgba(59, 130, 246, 0.3);
+}
+
+.unlock-notice {
+  margin: -10px auto 24px;
+  padding: 8px 14px;
+  display: inline-block;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(76, 232, 255, 0.35);
+  color: #9ef6ff;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.completion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 156px;
+  padding: 13px 26px;
+  border: 1px solid rgba(125, 244, 255, 0.32);
+  border-radius: 999px;
+  background: rgba(10, 32, 28, 0.78);
+  color: #d6f7f5;
+  font-size: 0.98rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.secondary-btn:hover {
+  transform: translateY(-2px);
+  border-color: rgba(125, 244, 255, 0.65);
+  background: rgba(16, 48, 42, 0.92);
+}
+
+.secondary-btn:focus-visible {
+  outline: 2px solid var(--cyan-glow);
+  outline-offset: 4px;
+}

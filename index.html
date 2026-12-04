@@ -27,12 +27,39 @@
     <header id="gameHud" class="game-hud is-hidden" aria-live="polite">
       <div class="hud-badge">
         <span class="hud-dot" aria-hidden="true"></span>
-        <span>Enchanted Clearing</span>
+        <span id="hudLevelLabel">Level 1 &mdash; Twilight Trail</span>
+      </div>
+      <div class="hud-badge">
+        <span id="hudProgressLabel">Lights: 0 / 6</span>
+      </div>
+      <div id="hudRouteBadge" class="hud-badge hud-route">
+        <span id="hudRouteLabel">Follow the glowing cyan light</span>
       </div>
       <div class="hud-badge hud-controls">
         <span>Move: WASD / Arrow Keys</span>
       </div>
     </header>
+
+    <section id="completionScreen" class="completion-screen is-hidden" aria-labelledby="completionTitle">
+      <div class="start-card completion-card">
+        <p id="completionEyebrow" class="eyebrow">Path Complete</p>
+        <h2 id="completionTitle">Destination Reached</h2>
+        <p id="completionMessage" class="description">
+          You followed every magical light along the forest route and reached the hidden marker.
+        </p>
+        <p id="unlockNotice" class="unlock-notice">
+          Next Level Unlocked: Moonlit Canopy
+        </p>
+        <div class="completion-actions">
+          <button id="nextLevelButton" type="button" class="start-btn">
+            Next Level
+          </button>
+          <button id="replayButton" type="button" class="secondary-btn">
+            Replay Level
+          </button>
+        </div>
+      </div>
+    </section>
   </main>
 
   <script src="game.js"></script>

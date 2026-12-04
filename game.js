@@ -14,6 +14,40 @@
   };
 
   const LIGHT_PROXIMITY_RADIUS = 105;
+  const PATH_ACTIVATION_RADIUS = 54;
+  const DESTINATION_RADIUS = 56;
+  const PATH_CORRIDOR_RADIUS = 115;
+
+  const LEVEL_CONFIGS = [
+    {
+      name: "Level 1 — Twilight Trail",
+      shortName: "Twilight Trail",
+      startPoint: { x: 310, y: 535 },
+      waypoints: [
+        { x: 430, y: 520 },
+        { x: 565, y: 565 },
+        { x: 710, y: 485 },
+        { x: 845, y: 540 },
+        { x: 975, y: 420 },
+        { x: 1055, y: 305 },
+      ],
+      destination: { x: 1120, y: 210 },
+    },
+    {
+      name: "Level 2 — Moonlit Canopy",
+      shortName: "Moonlit Canopy",
+      startPoint: { x: 180, y: 610 },
+      waypoints: [
+        { x: 290, y: 495 },
+        { x: 445, y: 395 },
+        { x: 620, y: 455 },
+        { x: 760, y: 325 },
+        { x: 935, y: 255 },
+        { x: 1070, y: 355 },
+      ],
+      destination: { x: 1150, y: 195 },
+    },
+  ];
 
   const LIGHT_PALETTES = {
     cyan: {
@@ -60,9 +94,23 @@
   const startScreen = document.getElementById("startScreen");
   const startButton = document.getElementById("startButton");
   const gameHud = document.getElementById("gameHud");
+  const hudLevelLabel = document.getElementById("hudLevelLabel");
+  const hudProgressLabel = document.getElementById("hudProgressLabel");
+  const hudRouteBadge = document.getElementById("hudRouteBadge");
+  const hudRouteLabel = document.getElementById("hudRouteLabel");
+  const completionScreen = document.getElementById("completionScreen");
+  const completionEyebrow = document.getElementById("completionEyebrow");
+  const completionTitle = document.getElementById("completionTitle");
+  const completionMessage = document.getElementById("completionMessage");
+  const unlockNotice = document.getElementById("unlockNotice");
+  const nextLevelButton = document.getElementById("nextLevelButton");
+  const replayButton = document.getElementById("replayButton");
 
   const state = {
     started: false,
+    levelCompleted: false,
+    levelIndex: 0,
+    unlockedLevel: 0,
     viewWidth: window.innerWidth,
     viewHeight: window.innerHeight,
     dpr: Math.min(window.devicePixelRatio || 1, 2),
@@ -81,6 +129,7 @@
       nearLightStrength: 0,
     },
     magicalLights: [],
+    navigation: null,
     forest: null,
   };
 
@@ -255,6 +304,609 @@
     for (const light of lights) {
       drawMagicalLight(light, timeSec);
     }
+  }
+
+  function distanceToSegment(px, py, ax, ay, bx, by) {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    if (lenSq === 0) {
+      return Math.hypot(px - ax, py - ay);
+    }
+    const t = clamp(((px - ax) * abx + (py - ay) * aby) / lenSq, 0, 1);
+    const closestX = ax + t * abx;
+    const closestY = ay + t * aby;
+    return Math.hypot(px - closestX, py - closestY);
+  }
+
+  function createNavigationPath(levelIndex) {
+    const config = LEVEL_CONFIGS[levelIndex] || LEVEL_CONFIGS[0];
+    const nodes = config.waypoints.map((point, index) => ({
+      id: index,
+      x: point.x,
+      y: point.y,
+      activated: false,
+      activationProgress: 0,
+      pulsePhase: index * 0.9,
+      warningFlash: 0,
+    }));
+
+    return {
+      levelIndex,
+      levelName: config.name,
+      shortName: config.shortName,
+      startPoint: { ...config.startPoint },
+      nodes,
+      destination: {
+        x: config.destination.x,
+        y: config.destination.y,
+        unlocked: false,
+        unlockProgress: 0,
+        warningFlash: 0,
+      },
+      activeIndex: 0,
+      isOffPath: false,
+      offPathIntensity: 0,
+      wrongOrderTimer: 0,
+      lockedDestinationTimer: 0,
+      distanceToRoute: 0,
+    };
+  }
+
+  function activateNavigationLight(index) {
+    const nav = state.navigation;
+    if (!nav || index !== nav.activeIndex || index >= nav.nodes.length) {
+      return false;
+    }
+
+    nav.nodes[index].activated = true;
+    nav.activeIndex += 1;
+    nav.wrongOrderTimer = 0;
+
+    if (nav.activeIndex >= nav.nodes.length) {
+      nav.destination.unlocked = true;
+      nav.lockedDestinationTimer = 0;
+    }
+    return true;
+  }
+
+  function getActiveTargetPoint(nav) {
+    if (nav.activeIndex < nav.nodes.length) {
+      return nav.nodes[nav.activeIndex];
+    }
+    return nav.destination;
+  }
+
+  function getActiveSegmentStart(nav) {
+    if (nav.activeIndex === 0) {
+      return nav.startPoint;
+    }
+    return nav.nodes[nav.activeIndex - 1];
+  }
+
+  function checkPathAlignment(playerX, playerY) {
+    const nav = state.navigation;
+    const segStart = getActiveSegmentStart(nav);
+    const segEnd = getActiveTargetPoint(nav);
+
+    let minDist = distanceToSegment(
+      playerX,
+      playerY,
+      segStart.x,
+      segStart.y,
+      segEnd.x,
+      segEnd.y
+    );
+
+    // Allow smooth corner transition near already-activated segments just behind the player
+    if (nav.activeIndex > 0) {
+      const prevStart = nav.activeIndex === 1 ? nav.startPoint : nav.nodes[nav.activeIndex - 2];
+      const prevEnd = nav.nodes[nav.activeIndex - 1];
+      const prevDist = distanceToSegment(
+        playerX,
+        playerY,
+        prevStart.x,
+        prevStart.y,
+        prevEnd.x,
+        prevEnd.y
+      );
+      minDist = Math.min(minDist, prevDist);
+    }
+
+    nav.distanceToRoute = minDist;
+    nav.isOffPath = minDist > PATH_CORRIDOR_RADIUS;
+
+    // Detect if player attempts to touch future lights out of sequence
+    for (let i = nav.activeIndex + 1; i < nav.nodes.length; i += 1) {
+      const futureNode = nav.nodes[i];
+      if (Math.hypot(playerX - futureNode.x, playerY - futureNode.y) < PATH_ACTIVATION_RADIUS) {
+        futureNode.warningFlash = 1;
+        nav.wrongOrderTimer = 1.6;
+      }
+    }
+
+    // Detect if player reaches destination before all sequence lights are activated
+    if (!nav.destination.unlocked) {
+      const destDist = Math.hypot(
+        playerX - nav.destination.x,
+        playerY - nav.destination.y
+      );
+      if (destDist < DESTINATION_RADIUS) {
+        nav.destination.warningFlash = 1;
+        nav.lockedDestinationTimer = 1.8;
+      }
+    }
+  }
+
+  function checkDestinationReached(playerX, playerY) {
+    const nav = state.navigation;
+    if (!nav || !nav.destination.unlocked) {
+      return false;
+    }
+    const dist = Math.hypot(playerX - nav.destination.x, playerY - nav.destination.y);
+    return dist <= DESTINATION_RADIUS;
+  }
+
+  const hudCache = {
+    level: "",
+    progress: "",
+    routeText: "",
+    routeMode: "",
+  };
+
+  function updateHudStatus() {
+    const nav = state.navigation;
+    if (!nav) {
+      return;
+    }
+
+    const levelText = nav.levelName;
+    const progressText = `Lights: ${nav.activeIndex} / ${nav.nodes.length}`;
+    let routeMode = "normal";
+    let routeText = `Follow Light ${nav.activeIndex + 1} of ${nav.nodes.length}`;
+
+    if (state.levelCompleted) {
+      routeMode = "is-ready";
+      routeText = "Destination reached!";
+    } else if (nav.lockedDestinationTimer > 0) {
+      routeMode = "is-off-path";
+      routeText = `Activate all lights in order first (${nav.activeIndex}/${nav.nodes.length})`;
+    } else if (nav.wrongOrderTimer > 0) {
+      routeMode = "is-off-path";
+      routeText = "Wrong sequence — follow the pulsing cyan light";
+    } else if (nav.isOffPath) {
+      routeMode = "is-off-path";
+      routeText = "Off the path — follow the glowing guide";
+    } else if (nav.destination.unlocked) {
+      routeMode = "is-ready";
+      routeText = "Path complete — enter the destination marker";
+    }
+
+    if (hudCache.level !== levelText) {
+      hudLevelLabel.textContent = levelText;
+      hudCache.level = levelText;
+    }
+    if (hudCache.progress !== progressText) {
+      hudProgressLabel.textContent = progressText;
+      hudCache.progress = progressText;
+    }
+    if (hudCache.routeText !== routeText) {
+      hudRouteLabel.textContent = routeText;
+      hudCache.routeText = routeText;
+    }
+    if (hudCache.routeMode !== routeMode) {
+      hudRouteBadge.classList.remove("is-off-path", "is-ready");
+      if (routeMode !== "normal") {
+        hudRouteBadge.classList.add(routeMode);
+      }
+      hudCache.routeMode = routeMode;
+    }
+  }
+
+  function completeCurrentLevel() {
+    state.levelCompleted = true;
+    clearInputState();
+
+    const hasNextLevel = state.levelIndex + 1 < LEVEL_CONFIGS.length;
+    if (hasNextLevel) {
+      state.unlockedLevel = Math.max(state.unlockedLevel, state.levelIndex + 1);
+    }
+
+    const nextConfig = hasNextLevel ? LEVEL_CONFIGS[state.levelIndex + 1] : null;
+    completionEyebrow.textContent = state.navigation.levelName;
+    completionTitle.textContent = "Destination Reached";
+    completionMessage.textContent = hasNextLevel
+      ? `You activated all ${state.navigation.nodes.length} magical lights along the route and reached the glowing marker.`
+      : "You mastered every forest navigation trail and followed the magical lights to each destination.";
+
+    if (hasNextLevel && nextConfig) {
+      unlockNotice.textContent = `Next Level Unlocked: ${nextConfig.shortName}`;
+      unlockNotice.classList.remove("is-hidden");
+      nextLevelButton.textContent = `Play ${nextConfig.shortName}`;
+      nextLevelButton.dataset.action = "next";
+    } else {
+      unlockNotice.textContent = "All Phase 4 Navigation Levels Complete";
+      unlockNotice.classList.remove("is-hidden");
+      nextLevelButton.textContent = "Play Level 1";
+      nextLevelButton.dataset.action = "restart-all";
+    }
+
+    updateHudStatus();
+    completionScreen.classList.remove("is-hidden");
+  }
+
+  function loadLevel(levelIndex) {
+    const safeIndex = clamp(levelIndex, 0, LEVEL_CONFIGS.length - 1);
+    state.levelIndex = safeIndex;
+    state.levelCompleted = false;
+    state.navigation = createNavigationPath(safeIndex);
+
+    state.player.x = state.navigation.startPoint.x;
+    state.player.y = state.navigation.startPoint.y;
+    state.player.facing = "right";
+    state.player.isMoving = false;
+    state.player.walkCycle = 0;
+
+    clearInputState();
+    completionScreen.classList.add("is-hidden");
+    updateHudStatus();
+  }
+
+  function updateNavigation(dt) {
+    const nav = state.navigation;
+    if (!nav) {
+      return;
+    }
+
+    const smoothRate = Math.min(1, dt * 6);
+    for (const node of nav.nodes) {
+      const targetActivation = node.activated ? 1 : 0;
+      node.activationProgress += (targetActivation - node.activationProgress) * smoothRate;
+      node.warningFlash = Math.max(0, node.warningFlash - dt * 1.4);
+    }
+
+    const targetUnlock = nav.destination.unlocked ? 1 : 0;
+    nav.destination.unlockProgress +=
+      (targetUnlock - nav.destination.unlockProgress) * smoothRate;
+    nav.destination.warningFlash = Math.max(0, nav.destination.warningFlash - dt * 1.4);
+    nav.wrongOrderTimer = Math.max(0, nav.wrongOrderTimer - dt);
+    nav.lockedDestinationTimer = Math.max(0, nav.lockedDestinationTimer - dt);
+
+    if (!state.started || state.levelCompleted) {
+      return;
+    }
+
+    const playerX = state.player.x;
+    const playerY = state.player.y - 10;
+
+    if (nav.activeIndex < nav.nodes.length) {
+      const currentTarget = nav.nodes[nav.activeIndex];
+      const dist = Math.hypot(playerX - currentTarget.x, playerY - currentTarget.y);
+      if (dist <= PATH_ACTIVATION_RADIUS) {
+        activateNavigationLight(nav.activeIndex);
+      }
+    }
+
+    checkPathAlignment(playerX, playerY);
+
+    const targetOffPath = nav.isOffPath ? 1 : 0;
+    nav.offPathIntensity += (targetOffPath - nav.offPathIntensity) * smoothRate;
+
+    if (checkDestinationReached(playerX, playerY)) {
+      completeCurrentLevel();
+      return;
+    }
+
+    updateHudStatus();
+  }
+
+  function drawPathSegment(ax, ay, bx, by, status, timeSec) {
+    ctx.save();
+    ctx.lineCap = "round";
+
+    if (status === "completed") {
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.25)";
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(103, 243, 255, 0.85)";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+    } else if (status === "active") {
+      const pulse = 0.55 + Math.sin(timeSec * 3.8) * 0.25;
+      ctx.strokeStyle = `rgba(59, 130, 246, ${0.26 * pulse})`;
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+
+      ctx.setLineDash([10, 10]);
+      ctx.lineDashOffset = -timeSec * 36;
+      ctx.strokeStyle = `rgba(94, 242, 255, ${0.88 * pulse + 0.1})`;
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Traveling directional spark along active segment
+      const flowT = (timeSec * 0.55) % 1;
+      const fx = ax + (bx - ax) * flowT;
+      const fy = ay + (by - ay) * flowT;
+      const sparkGlow = ctx.createRadialGradient(fx, fy, 1, fx, fy, 14);
+      sparkGlow.addColorStop(0, "rgba(214, 252, 255, 0.95)");
+      sparkGlow.addColorStop(1, "rgba(56, 189, 248, 0)");
+      ctx.fillStyle = sparkGlow;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 14, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.setLineDash([5, 11]);
+      ctx.strokeStyle = "rgba(59, 130, 246, 0.28)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.restore();
+  }
+
+  function drawNavigationNode(node, isActiveTarget, timeSec) {
+    const { x, y, activationProgress, pulsePhase, warningFlash } = node;
+    const pulse = 0.85 + Math.sin(timeSec * 3.4 + pulsePhase) * 0.15;
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+
+    if (activationProgress > 0.05) {
+      const auraR = (38 + activationProgress * 16) * pulse;
+      const glow = ctx.createRadialGradient(x, y, 2, x, y, auraR);
+      glow.addColorStop(0, `rgba(224, 253, 255, ${0.95 * activationProgress})`);
+      glow.addColorStop(0.35, `rgba(76, 232, 255, ${0.65 * activationProgress})`);
+      glow.addColorStop(1, "rgba(59, 130, 246, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(x, y, auraR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(165, 248, 255, ${0.7 * activationProgress})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, 16, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    if (isActiveTarget) {
+      const targetAura = ctx.createRadialGradient(x, y, 3, x, y, 54 * pulse);
+      targetAura.addColorStop(0, "rgba(224, 253, 255, 0.92)");
+      targetAura.addColorStop(0.3, "rgba(56, 189, 248, 0.56)");
+      targetAura.addColorStop(0.7, "rgba(37, 99, 235, 0.2)");
+      targetAura.addColorStop(1, "rgba(37, 99, 235, 0)");
+      ctx.fillStyle = targetAura;
+      ctx.beginPath();
+      ctx.arc(x, y, 54 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Expanding beacon ripple
+      const rippleProgress = (timeSec * 0.9 + pulsePhase) % 1;
+      const rippleRadius = 14 + rippleProgress * 28;
+      ctx.strokeStyle = `rgba(116, 243, 255, ${(1 - rippleProgress) * 0.75})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(x, y, rippleRadius, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (!node.activated) {
+      // Dormant upcoming node
+      const dormantGlow = ctx.createRadialGradient(x, y, 1, x, y, 26);
+      dormantGlow.addColorStop(0, "rgba(147, 197, 253, 0.45)");
+      dormantGlow.addColorStop(1, "rgba(37, 99, 235, 0)");
+      ctx.fillStyle = dormantGlow;
+      ctx.beginPath();
+      ctx.arc(x, y, 26, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    if (warningFlash > 0.02) {
+      ctx.strokeStyle = `rgba(251, 191, 36, ${0.85 * warningFlash})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(x, y, 22 + (1 - warningFlash) * 10, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Core orb
+    const coreR = isActiveTarget ? 10.5 * pulse : node.activated ? 9.5 : 6.5;
+    ctx.fillStyle = node.activated
+      ? "#d8fbff"
+      : isActiveTarget
+        ? "#93f3ff"
+        : "rgba(96, 165, 250, 0.65)";
+    ctx.beginPath();
+    ctx.arc(x, y, coreR, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawDestinationMarker(timeSec) {
+    const nav = state.navigation;
+    if (!nav) {
+      return;
+    }
+
+    const { x, y, unlocked, unlockProgress, warningFlash } = nav.destination;
+    const pulse = 0.88 + Math.sin(timeSec * 2.8) * 0.12;
+
+    ctx.save();
+
+    // Stone dais base
+    ctx.fillStyle = "rgba(12, 30, 34, 0.9)";
+    ctx.strokeStyle = unlocked
+      ? "rgba(110, 244, 255, 0.72)"
+      : "rgba(96, 165, 250, 0.35)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 12, 36, 15, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.globalCompositeOperation = "lighter";
+
+    const auraRadius = (42 + unlockProgress * 34) * pulse;
+    const aura = ctx.createRadialGradient(x, y, 4, x, y, auraRadius);
+    if (unlocked) {
+      aura.addColorStop(0, "rgba(224, 254, 255, 0.95)");
+      aura.addColorStop(0.35, "rgba(76, 232, 255, 0.52)");
+      aura.addColorStop(0.75, "rgba(59, 130, 246, 0.2)");
+      aura.addColorStop(1, "rgba(59, 130, 246, 0)");
+    } else {
+      aura.addColorStop(0, "rgba(147, 197, 253, 0.35)");
+      aura.addColorStop(0.6, "rgba(37, 99, 235, 0.12)");
+      aura.addColorStop(1, "rgba(37, 99, 235, 0)");
+    }
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(x, y, auraRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Rotating rune ring
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(timeSec * (unlocked ? 0.9 : 0.22));
+    ctx.strokeStyle = unlocked
+      ? "rgba(125, 249, 255, 0.85)"
+      : "rgba(96, 165, 250, 0.35)";
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([12, 8]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 26 + unlockProgress * 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Vertical beacon shaft once unlocked
+    if (unlockProgress > 0.05) {
+      const beamGrad = ctx.createLinearGradient(x, y - 95, x, y + 10);
+      beamGrad.addColorStop(0, "rgba(94, 242, 255, 0)");
+      beamGrad.addColorStop(0.6, `rgba(94, 242, 255, ${0.26 * unlockProgress})`);
+      beamGrad.addColorStop(1, `rgba(216, 253, 255, ${0.55 * unlockProgress})`);
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(x - 16, y - 95, 32, 105);
+    }
+
+    if (warningFlash > 0.02) {
+      ctx.strokeStyle = `rgba(251, 191, 36, ${0.85 * warningFlash})`;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(x, y, 36 + (1 - warningFlash) * 10, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Center crystal diamond
+    ctx.fillStyle = unlocked ? "#e0feff" : "rgba(147, 197, 253, 0.6)";
+    ctx.beginPath();
+    ctx.moveTo(x, y - 14);
+    ctx.lineTo(x + 9, y);
+    ctx.lineTo(x, y + 14);
+    ctx.lineTo(x - 9, y);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawNavigationPath(timeSec) {
+    const nav = state.navigation;
+    if (!nav) {
+      return;
+    }
+
+    const points = [nav.startPoint, ...nav.nodes, nav.destination];
+    for (let i = 0; i < points.length - 1; i += 1) {
+      const a = points[i];
+      const b = points[i + 1];
+      let status = "upcoming";
+      if (i < nav.activeIndex) {
+        status = "completed";
+      } else if (i === nav.activeIndex) {
+        status = "active";
+      }
+      drawPathSegment(a.x, a.y, b.x, b.y, status, timeSec);
+    }
+
+    for (let i = 0; i < nav.nodes.length; i += 1) {
+      drawNavigationNode(nav.nodes[i], i === nav.activeIndex, timeSec);
+    }
+
+    drawDestinationMarker(timeSec);
+  }
+
+  function drawDirectionIndicator(timeSec) {
+    const nav = state.navigation;
+    if (!state.started || state.levelCompleted || !nav) {
+      return;
+    }
+
+    const target = getActiveTargetPoint(nav);
+    const px = state.player.x;
+    const py = state.player.y - 16;
+    const dx = target.x - px;
+    const dy = target.y - py;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 42) {
+      return;
+    }
+
+    const angle = Math.atan2(dy, dx);
+    const indicatorDist = 42 + Math.sin(timeSec * 4) * 2.5;
+    const ix = px + Math.cos(angle) * indicatorDist;
+    const iy = py + Math.sin(angle) * indicatorDist;
+    const offPath = nav.offPathIntensity > 0.25;
+
+    ctx.save();
+
+    // Off-path gentle warning ring around explorer
+    if (offPath) {
+      ctx.strokeStyle = `rgba(251, 191, 36, ${0.42 * nav.offPathIntensity})`;
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.arc(px, py + 8, 34, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    ctx.translate(ix, iy);
+    ctx.rotate(angle);
+
+    ctx.fillStyle = offPath
+      ? "rgba(253, 224, 71, 0.92)"
+      : "rgba(116, 243, 255, 0.88)";
+    ctx.strokeStyle = offPath
+      ? "rgba(245, 158, 11, 0.7)"
+      : "rgba(56, 189, 248, 0.65)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(9, 0);
+    ctx.lineTo(-5, -5.5);
+    ctx.lineTo(-2.5, 0);
+    ctx.lineTo(-5, 5.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.restore();
   }
 
   function createForestData() {
@@ -842,7 +1494,9 @@
     }
 
     drawMagicalLights(state.magicalLights, timeSec);
+    drawNavigationPath(timeSec);
     drawPlayer(state.player, time);
+    drawDirectionIndicator(timeSec);
 
     for (const tree of state.forest.foreTrees) {
       drawTree(tree);
@@ -922,7 +1576,7 @@
   function updatePlayer(dt) {
     const { player } = state;
 
-    if (!state.started) {
+    if (!state.started || state.levelCompleted) {
       player.isMoving = false;
       return;
     }
@@ -958,6 +1612,7 @@
     state.lastTimestamp = timestamp;
 
     updatePlayer(dt);
+    updateNavigation(dt);
     updateMagicalLights(dt, timestamp * 0.001);
     renderScene(timestamp);
     window.requestAnimationFrame(gameLoop);
@@ -971,7 +1626,23 @@
     state.started = true;
     startScreen.classList.add("is-hidden");
     gameHud.classList.remove("is-hidden");
+    updateHudStatus();
     startButton.blur();
+  }
+
+  function handleNextLevelClick() {
+    const action = nextLevelButton.dataset.action;
+    if (action === "next" && state.levelIndex + 1 < LEVEL_CONFIGS.length) {
+      loadLevel(state.levelIndex + 1);
+    } else {
+      loadLevel(0);
+    }
+    nextLevelButton.blur();
+  }
+
+  function handleReplayClick() {
+    loadLevel(state.levelIndex);
+    replayButton.blur();
   }
 
   function handleVisibilityChange() {
@@ -983,6 +1654,7 @@
   function init() {
     state.forest = createForestData();
     state.magicalLights = createMagicalLights();
+    state.navigation = createNavigationPath(0);
     resizeCanvas();
 
     window.addEventListener("resize", resizeCanvas);
@@ -991,6 +1663,8 @@
     window.addEventListener("blur", clearInputState);
     document.addEventListener("visibilitychange", handleVisibilityChange);
     startButton.addEventListener("click", startGame);
+    nextLevelButton.addEventListener("click", handleNextLevelClick);
+    replayButton.addEventListener("click", handleReplayClick);
 
     window.requestAnimationFrame(gameLoop);
   }
