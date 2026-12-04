@@ -3491,6 +3491,24 @@
     ctx.font = "700 26px 'Segoe UI', system-ui, sans-serif";
     ctx.fillText("Magical Light & Symbol Puzzle", WORLD.width * 0.5, panelY + 62);
 
+    // Explicit selection progress pill in top-right of puzzle card
+    const progressLabel = puzzle.solved
+      ? `Completed (${PUZZLE_SEQUENCE_LENGTH} / ${PUZZLE_SEQUENCE_LENGTH})`
+      : `Selected: ${puzzle.selectedSequence.length} / ${PUZZLE_SEQUENCE_LENGTH}`;
+    ctx.fillStyle = "rgba(12, 32, 54, 0.9)";
+    ctx.strokeStyle = puzzle.solved
+      ? "rgba(103, 243, 255, 0.72)"
+      : "rgba(167, 139, 250, 0.52)";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(panelX + panelW - 174, panelY + 20, 150, 28, 14);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = puzzle.solved ? "#a5f8ff" : "#ddd6fe";
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(progressLabel, panelX + panelW - 99, panelY + 38);
+
     // Status banner
     const statusColor =
       puzzle.statusType === "error"
@@ -4332,8 +4350,18 @@
   }
 
   function handleKeyDown(event) {
-    if (!event.repeat && handleSymbolPuzzleKey(event)) {
-      event.preventDefault();
+    if (state.cave && state.sceneMode === "cave" && state.cave.puzzleOpen) {
+      if (
+        event.key === "Backspace" ||
+        event.key === "Enter" ||
+        event.key === "Escape" ||
+        event.key.startsWith("Arrow")
+      ) {
+        event.preventDefault();
+      }
+      if (!event.repeat) {
+        handleSymbolPuzzleKey(event);
+      }
       return;
     }
 
