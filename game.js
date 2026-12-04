@@ -13,6 +13,8 @@
     maxY: WORLD.height - 18,
   };
 
+  const PLAYER_COLLISION_RADIUS = 15;
+
   const LIGHT_PROXIMITY_RADIUS = 105;
   const PATH_ACTIVATION_RADIUS = 54;
   const DESTINATION_RADIUS = 56;
@@ -129,6 +131,7 @@
       nearLightStrength: 0,
     },
     magicalLights: [],
+    obstacles: [],
     navigation: null,
     forest: null,
   };
@@ -911,59 +914,93 @@
 
   function createForestData() {
     const farTrees = [
-      { x: 60, y: 470, height: 290, width: 120, layer: "far" },
-      { x: 175, y: 465, height: 320, width: 135, layer: "far" },
-      { x: 320, y: 460, height: 270, width: 110, layer: "far" },
-      { x: 465, y: 455, height: 330, width: 140, layer: "far" },
-      { x: 620, y: 458, height: 295, width: 125, layer: "far" },
-      { x: 765, y: 462, height: 340, width: 145, layer: "far" },
-      { x: 910, y: 458, height: 280, width: 118, layer: "far" },
-      { x: 1055, y: 464, height: 325, width: 140, layer: "far" },
-      { x: 1205, y: 472, height: 300, width: 130, layer: "far" },
+      { x: 60, y: 470, height: 290, width: 120, layer: "far", variant: "pine", swayPhase: 0.2, swayAmount: 1.4 },
+      { x: 175, y: 465, height: 320, width: 135, layer: "far", variant: "pine", swayPhase: 1.1, swayAmount: 1.6 },
+      { x: 320, y: 460, height: 270, width: 110, layer: "far", variant: "ancient", swayPhase: 2.0, swayAmount: 1.1 },
+      { x: 465, y: 455, height: 330, width: 140, layer: "far", variant: "pine", swayPhase: 2.9, swayAmount: 1.5 },
+      { x: 620, y: 458, height: 295, width: 125, layer: "far", variant: "willow", swayPhase: 3.7, swayAmount: 1.8 },
+      { x: 765, y: 462, height: 340, width: 145, layer: "far", variant: "pine", swayPhase: 4.5, swayAmount: 1.5 },
+      { x: 910, y: 458, height: 280, width: 118, layer: "far", variant: "ancient", swayPhase: 5.2, swayAmount: 1.2 },
+      { x: 1055, y: 464, height: 325, width: 140, layer: "far", variant: "pine", swayPhase: 0.7, swayAmount: 1.6 },
+      { x: 1205, y: 472, height: 300, width: 130, layer: "far", variant: "willow", swayPhase: 1.9, swayAmount: 1.7 },
     ];
 
     const midTrees = [
-      { x: 115, y: 520, height: 360, width: 165, layer: "mid", hasVines: true },
-      { x: 410, y: 490, height: 310, width: 140, layer: "mid", hasVines: false },
-      { x: 690, y: 482, height: 330, width: 150, layer: "mid", hasVines: true },
-      { x: 985, y: 498, height: 350, width: 160, layer: "mid", hasVines: false },
-      { x: 1175, y: 530, height: 380, width: 175, layer: "mid", hasVines: true },
+      { x: 95, y: 495, height: 340, width: 155, layer: "mid", variant: "pine", hasVines: true, swayPhase: 0.4, swayAmount: 2.4 },
+      { x: 255, y: 310, height: 270, width: 135, layer: "mid", variant: "ancient", hasVines: false, swayPhase: 1.3, swayAmount: 1.8 },
+      { x: 405, y: 215, height: 260, width: 130, layer: "mid", variant: "willow", hasVines: true, swayPhase: 2.1, swayAmount: 2.8 },
+      { x: 545, y: 275, height: 280, width: 145, layer: "mid", variant: "pine", hasVines: false, swayPhase: 3.0, swayAmount: 2.2 },
+      { x: 750, y: 180, height: 250, width: 130, layer: "mid", variant: "ancient", hasVines: true, swayPhase: 3.8, swayAmount: 1.9 },
+      { x: 965, y: 150, height: 245, width: 135, layer: "mid", variant: "willow", hasVines: true, swayPhase: 4.6, swayAmount: 2.7 },
+      { x: 645, y: 660, height: 290, width: 145, layer: "mid", variant: "ancient", hasVines: true, swayPhase: 5.4, swayAmount: 2.0 },
+      { x: 1015, y: 550, height: 320, width: 155, layer: "mid", variant: "pine", hasVines: false, swayPhase: 0.9, swayAmount: 2.3 },
+      { x: 1185, y: 475, height: 350, width: 165, layer: "mid", variant: "willow", hasVines: true, swayPhase: 1.7, swayAmount: 2.6 },
     ];
 
     const foreTrees = [
-      { x: -10, y: 615, height: 470, width: 210, layer: "fore", hasVines: true },
-      { x: 1285, y: 625, height: 485, width: 215, layer: "fore", hasVines: true },
+      { x: -10, y: 615, height: 470, width: 210, layer: "fore", variant: "pine", hasVines: true, swayPhase: 0.6, swayAmount: 3.0 },
+      { x: 1285, y: 625, height: 485, width: 215, layer: "fore", variant: "willow", hasVines: true, swayPhase: 2.4, swayAmount: 3.2 },
     ];
 
     const bushes = [
-      { x: 145, y: 565, radius: 42, tone: "#0e3124" },
-      { x: 195, y: 575, radius: 32, tone: "#133d2d" },
-      { x: 455, y: 510, radius: 34, tone: "#0c2b20" },
-      { x: 545, y: 500, radius: 28, tone: "#12382a" },
-      { x: 760, y: 508, radius: 36, tone: "#0e3124" },
-      { x: 895, y: 525, radius: 40, tone: "#133d2d" },
-      { x: 1060, y: 552, radius: 44, tone: "#0c2b20" },
-      { x: 1125, y: 568, radius: 34, tone: "#154432" },
+      { x: 110, y: 565, radius: 36, tone: "#0e3124", berries: true },
+      { x: 225, y: 655, radius: 32, tone: "#133d2d", berries: false },
+      { x: 470, y: 645, radius: 34, tone: "#0c2b20", berries: true },
+      { x: 565, y: 345, radius: 30, tone: "#12382a", berries: true },
+      { x: 790, y: 645, radius: 35, tone: "#0e3124", berries: false },
+      { x: 865, y: 380, radius: 30, tone: "#154432", berries: true },
+      { x: 925, y: 615, radius: 38, tone: "#133d2d", berries: true },
+      { x: 1110, y: 605, radius: 40, tone: "#0c2b20", berries: false },
     ];
 
     const rocks = [
-      { x: 185, y: 590, width: 78, height: 44, moss: true },
-      { x: 430, y: 528, width: 56, height: 32, moss: true },
-      { x: 815, y: 532, width: 68, height: 38, moss: true },
-      { x: 1020, y: 582, width: 88, height: 48, moss: true },
-      { x: 645, y: 628, width: 52, height: 28, moss: false },
+      { x: 95, y: 655, width: 76, height: 42, moss: true },
+      { x: 345, y: 645, width: 64, height: 36, moss: true },
+      { x: 335, y: 385, width: 62, height: 34, moss: true },
+      { x: 525, y: 205, width: 58, height: 34, moss: true },
+      { x: 830, y: 215, width: 66, height: 36, moss: false },
+      { x: 1055, y: 645, width: 84, height: 46, moss: true },
+    ];
+
+    const fallenLogs = [
+      { x1: 165, y1: 395, x2: 265, y2: 375, thickness: 24, moss: true },
+      { x1: 585, y1: 625, x2: 695, y2: 600, thickness: 26, moss: true },
+      { x1: 865, y1: 425, x2: 925, y2: 360, thickness: 22, moss: true },
+      { x1: 1120, y1: 495, x2: 1215, y2: 520, thickness: 24, moss: false },
+    ];
+
+    const plants = [
+      { x: 145, y: 525, blades: 5, scale: 1.0, phase: 0.4 },
+      { x: 255, y: 605, blades: 4, scale: 0.9, phase: 1.2 },
+      { x: 390, y: 590, blades: 5, scale: 1.05, phase: 2.1 },
+      { x: 515, y: 410, blades: 4, scale: 0.85, phase: 2.8 },
+      { x: 635, y: 345, blades: 5, scale: 0.95, phase: 3.5 },
+      { x: 755, y: 585, blades: 5, scale: 1.1, phase: 4.2 },
+      { x: 965, y: 520, blades: 4, scale: 0.9, phase: 5.0 },
+      { x: 1140, y: 385, blades: 5, scale: 1.0, phase: 0.9 },
+    ];
+
+    const glowingFlowers = [
+      { x: 138, y: 582, color: "cyan", scale: 1.0, phase: 0.3 },
+      { x: 295, y: 625, color: "blue", scale: 0.9, phase: 1.1 },
+      { x: 485, y: 618, color: "cyan", scale: 1.05, phase: 1.9 },
+      { x: 588, y: 356, color: "blue", scale: 0.85, phase: 2.6 },
+      { x: 725, y: 610, color: "cyan", scale: 1.0, phase: 3.4 },
+      { x: 892, y: 392, color: "blue", scale: 0.9, phase: 4.1 },
+      { x: 1020, y: 620, color: "cyan", scale: 1.1, phase: 4.9 },
+      { x: 1190, y: 445, color: "blue", scale: 0.95, phase: 5.6 },
     ];
 
     const mushroomClusters = [
       { x: 165, y: 604, count: 3, scale: 1 },
-      { x: 465, y: 536, count: 2, scale: 0.85 },
-      { x: 842, y: 544, count: 3, scale: 0.95 },
+      { x: 465, y: 662, count: 2, scale: 0.85 },
+      { x: 842, y: 650, count: 3, scale: 0.95 },
       { x: 1058, y: 596, count: 4, scale: 1.05 },
     ];
 
-    const motes = Array.from({ length: 28 }, (_, index) => ({
+    const motes = Array.from({ length: 34 }, (_, index) => ({
       x: (index * 197) % WORLD.width,
-      y: 120 + ((index * 131) % 480),
+      y: 110 + ((index * 131) % 520),
       radius: 1.4 + (index % 3) * 0.8,
       speed: 0.35 + (index % 5) * 0.14,
       phase: index * 0.8,
@@ -976,9 +1013,124 @@
       foreTrees,
       bushes,
       rocks,
+      fallenLogs,
+      plants,
+      glowingFlowers,
       mushroomClusters,
       motes,
     };
+  }
+
+  function createObstacles(forest) {
+    const obstacles = [];
+
+    for (const tree of forest.midTrees) {
+      obstacles.push({
+        type: "tree",
+        ax: tree.x,
+        ay: tree.y - 6,
+        bx: tree.x,
+        by: tree.y - 6,
+        radius: Math.max(13, tree.width * 0.09),
+        bumpFlash: 0,
+      });
+    }
+
+    for (const bush of forest.bushes) {
+      obstacles.push({
+        type: "bush",
+        ax: bush.x,
+        ay: bush.y + 2,
+        bx: bush.x,
+        by: bush.y + 2,
+        radius: bush.radius * 0.6,
+        bumpFlash: 0,
+      });
+    }
+
+    for (const rock of forest.rocks) {
+      obstacles.push({
+        type: "rock",
+        ax: rock.x - rock.width * 0.2,
+        ay: rock.y - rock.height * 0.25,
+        bx: rock.x + rock.width * 0.2,
+        by: rock.y - rock.height * 0.25,
+        radius: rock.height * 0.42,
+        bumpFlash: 0,
+      });
+    }
+
+    for (const log of forest.fallenLogs) {
+      obstacles.push({
+        type: "log",
+        ax: log.x1,
+        ay: log.y1,
+        bx: log.x2,
+        by: log.y2,
+        radius: log.thickness * 0.48,
+        bumpFlash: 0,
+      });
+    }
+
+    return obstacles;
+  }
+
+  function closestPointOnSegment(px, py, ax, ay, bx, by) {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    if (lenSq === 0) {
+      return { x: ax, y: ay };
+    }
+    const t = clamp(((px - ax) * abx + (py - ay) * aby) / lenSq, 0, 1);
+    return {
+      x: ax + t * abx,
+      y: ay + t * aby,
+    };
+  }
+
+  function resolveObstacleCollisions(x, y, playerRadius, obstacles) {
+    let resolvedX = x;
+    let resolvedY = y;
+
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (const obstacle of obstacles) {
+        const closest = closestPointOnSegment(
+          resolvedX,
+          resolvedY,
+          obstacle.ax,
+          obstacle.ay,
+          obstacle.bx,
+          obstacle.by
+        );
+        const dx = resolvedX - closest.x;
+        const dy = resolvedY - closest.y;
+        const dist = Math.hypot(dx, dy);
+        const minDist = obstacle.radius + playerRadius;
+
+        if (dist < minDist) {
+          const nx = dist > 0.0001 ? dx / dist : 0;
+          const ny = dist > 0.0001 ? dy / dist : 1;
+          const push = minDist - dist;
+          resolvedX += nx * push;
+          resolvedY += ny * push;
+          obstacle.bumpFlash = 1;
+        }
+      }
+    }
+
+    return {
+      x: clamp(resolvedX, PLAYER_BOUNDS.minX, PLAYER_BOUNDS.maxX),
+      y: clamp(resolvedY, PLAYER_BOUNDS.minY, PLAYER_BOUNDS.maxY),
+    };
+  }
+
+  function updateEnvironment(dt) {
+    for (const obstacle of state.obstacles) {
+      if (obstacle.bumpFlash > 0) {
+        obstacle.bumpFlash = Math.max(0, obstacle.bumpFlash - dt * 2.5);
+      }
+    }
   }
 
   function resizeCanvas() {
@@ -1111,69 +1263,127 @@
     ctx.fill();
   }
 
-  function drawTree(tree) {
+  function drawTree(tree, timeSec) {
     const palette = {
       far: { trunk: "#071813", canopy: "#092119", rim: "rgba(74, 198, 216, 0.08)" },
-      mid: { trunk: "#0a1c15", canopy: "#0d2b20", rim: "rgba(86, 224, 240, 0.15)" },
+      mid: { trunk: "#0a1c15", canopy: "#0d2b20", rim: "rgba(86, 224, 240, 0.16)" },
       fore: { trunk: "#05110c", canopy: "#071a13", rim: "rgba(76, 232, 255, 0.22)" },
     }[tree.layer];
 
-    const trunkWidth = tree.width * 0.18;
+    const sway = Math.sin(timeSec * 1.15 + (tree.swayPhase || 0)) * (tree.swayAmount || 1.5);
+    const trunkWidth = tree.width * (tree.variant === "ancient" ? 0.23 : 0.18);
     const trunkTop = tree.y - tree.height * 0.55;
+
+    // Ground shadow
+    if (tree.layer !== "far") {
+      ctx.fillStyle = "rgba(2, 9, 7, 0.45)";
+      ctx.beginPath();
+      ctx.ellipse(tree.x, tree.y + 4, tree.width * 0.28, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     // Trunk
     ctx.fillStyle = palette.trunk;
     ctx.beginPath();
-    ctx.moveTo(tree.x - trunkWidth * 0.7, tree.y);
-    ctx.lineTo(tree.x - trunkWidth * 0.42, trunkTop);
-    ctx.lineTo(tree.x + trunkWidth * 0.42, trunkTop);
-    ctx.lineTo(tree.x + trunkWidth * 0.7, tree.y);
+    ctx.moveTo(tree.x - trunkWidth * 0.72, tree.y);
+    ctx.lineTo(tree.x - trunkWidth * 0.42 + sway * 0.25, trunkTop);
+    ctx.lineTo(tree.x + trunkWidth * 0.42 + sway * 0.25, trunkTop);
+    ctx.lineTo(tree.x + trunkWidth * 0.72, tree.y);
     ctx.closePath();
     ctx.fill();
 
-    // Layered pine/enchanted canopy tiers
-    const tiers = 3;
-    for (let i = 0; i < tiers; i += 1) {
-      const progress = i / (tiers - 1);
-      const tierWidth = tree.width * (1 - progress * 0.34);
-      const tierBaseY = tree.y - tree.height * (0.28 + i * 0.2);
-      const tierPeakY = tierBaseY - tree.height * (0.34 - i * 0.03);
+    if (tree.variant === "ancient") {
+      // Broad gnarled canopy crowns
+      const crowns = [
+        { dx: -tree.width * 0.24, dy: -tree.height * 0.62, r: tree.width * 0.28 },
+        { dx: tree.width * 0.22, dy: -tree.height * 0.6, r: tree.width * 0.26 },
+        { dx: 0, dy: -tree.height * 0.76, r: tree.width * 0.34 },
+      ];
+      for (const crown of crowns) {
+        const cx = tree.x + crown.dx + sway * 0.75;
+        const cy = tree.y + crown.dy;
+        ctx.fillStyle = palette.canopy;
+        ctx.beginPath();
+        ctx.arc(cx, cy, crown.r, 0, Math.PI * 2);
+        ctx.fill();
 
+        ctx.strokeStyle = palette.rim;
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.arc(cx, cy, crown.r - 1, -Math.PI * 0.45, Math.PI * 0.15);
+        ctx.stroke();
+      }
+    } else if (tree.variant === "willow") {
+      // Graceful arched canopy with drooping cyan-lit fronds
+      const crownX = tree.x + sway * 0.8;
+      const crownY = tree.y - tree.height * 0.74;
       ctx.fillStyle = palette.canopy;
       ctx.beginPath();
-      ctx.moveTo(tree.x, tierPeakY);
-      ctx.quadraticCurveTo(
-        tree.x + tierWidth * 0.36,
-        tierBaseY - 12,
-        tree.x + tierWidth * 0.5,
-        tierBaseY
-      );
-      ctx.quadraticCurveTo(
-        tree.x,
-        tierBaseY + 12,
-        tree.x - tierWidth * 0.5,
-        tierBaseY
-      );
-      ctx.quadraticCurveTo(
-        tree.x - tierWidth * 0.36,
-        tierBaseY - 12,
-        tree.x,
-        tierPeakY
-      );
+      ctx.ellipse(crownX, crownY, tree.width * 0.44, tree.height * 0.24, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle moonlight cyan highlight on upper-right edge
       ctx.strokeStyle = palette.rim;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(tree.x, tierPeakY + 3);
-      ctx.quadraticCurveTo(
-        tree.x + tierWidth * 0.3,
-        tierBaseY - 12,
-        tree.x + tierWidth * 0.46,
-        tierBaseY - 2
-      );
+      ctx.ellipse(crownX, crownY, tree.width * 0.44, tree.height * 0.24, 0, -Math.PI * 0.4, Math.PI * 0.15);
       ctx.stroke();
+
+      for (let f = -3; f <= 3; f += 1) {
+        const fx = crownX + f * (tree.width * 0.11);
+        const fy = crownY + 8;
+        const frondLen = tree.height * (0.34 - Math.abs(f) * 0.035);
+        ctx.strokeStyle = f % 2 === 0 ? "rgba(18, 66, 52, 0.9)" : "rgba(76, 222, 238, 0.25)";
+        ctx.lineWidth = f % 2 === 0 ? 3.2 : 1.6;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.quadraticCurveTo(fx + sway * 1.4, fy + frondLen * 0.55, fx + sway * 1.9, fy + frondLen);
+        ctx.stroke();
+      }
+    } else {
+      // Layered pine canopy tiers
+      const tiers = 3;
+      for (let i = 0; i < tiers; i += 1) {
+        const progress = i / (tiers - 1);
+        const tierWidth = tree.width * (1 - progress * 0.34);
+        const tierBaseY = tree.y - tree.height * (0.28 + i * 0.2);
+        const tierPeakY = tierBaseY - tree.height * (0.34 - i * 0.03);
+        const tierSway = sway * (0.35 + progress * 0.65);
+
+        ctx.fillStyle = palette.canopy;
+        ctx.beginPath();
+        ctx.moveTo(tree.x + tierSway, tierPeakY);
+        ctx.quadraticCurveTo(
+          tree.x + tierWidth * 0.36 + tierSway * 0.5,
+          tierBaseY - 12,
+          tree.x + tierWidth * 0.5 + tierSway * 0.35,
+          tierBaseY
+        );
+        ctx.quadraticCurveTo(
+          tree.x + tierSway * 0.35,
+          tierBaseY + 12,
+          tree.x - tierWidth * 0.5 + tierSway * 0.35,
+          tierBaseY
+        );
+        ctx.quadraticCurveTo(
+          tree.x - tierWidth * 0.36 + tierSway * 0.5,
+          tierBaseY - 12,
+          tree.x + tierSway,
+          tierPeakY
+        );
+        ctx.fill();
+
+        ctx.strokeStyle = palette.rim;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(tree.x + tierSway, tierPeakY + 3);
+        ctx.quadraticCurveTo(
+          tree.x + tierWidth * 0.3 + tierSway * 0.5,
+          tierBaseY - 12,
+          tree.x + tierWidth * 0.46 + tierSway * 0.35,
+          tierBaseY - 2
+        );
+        ctx.stroke();
+      }
     }
 
     // Hanging glowing moss strands on select trees
@@ -1181,17 +1391,23 @@
       ctx.strokeStyle = "rgba(86, 232, 245, 0.24)";
       ctx.lineWidth = 1.5;
       for (let v = -1; v <= 1; v += 1) {
-        const vx = tree.x + v * (tree.width * 0.18);
+        const vx = tree.x + v * (tree.width * 0.18) + sway * 0.4;
         const vy = tree.y - tree.height * 0.32;
         ctx.beginPath();
         ctx.moveTo(vx, vy);
-        ctx.quadraticCurveTo(vx + v * 6, vy + 22, vx + v * 2, vy + 42);
+        ctx.quadraticCurveTo(vx + v * 6 + sway * 0.6, vy + 22, vx + v * 2 + sway, vy + 42);
         ctx.stroke();
       }
     }
   }
 
   function drawBush(bush) {
+    ctx.save();
+    ctx.fillStyle = "rgba(2, 9, 7, 0.4)";
+    ctx.beginPath();
+    ctx.ellipse(bush.x, bush.y + 11, bush.radius * 0.95, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
     const puffs = [
       { dx: -bush.radius * 0.55, dy: 4, r: bush.radius * 0.65 },
       { dx: 0, dy: -6, r: bush.radius * 0.82 },
@@ -1214,6 +1430,22 @@
     ctx.beginPath();
     ctx.arc(bush.x, bush.y - 6, bush.radius * 0.8, Math.PI * 1.15, Math.PI * 1.85);
     ctx.stroke();
+
+    if (bush.berries) {
+      const berryOffsets = [
+        { dx: -bush.radius * 0.35, dy: 1 },
+        { dx: -bush.radius * 0.08, dy: -9 },
+        { dx: bush.radius * 0.25, dy: -2 },
+        { dx: bush.radius * 0.42, dy: 4 },
+      ];
+      ctx.fillStyle = "#5eeeff";
+      for (const offset of berryOffsets) {
+        ctx.beginPath();
+        ctx.arc(bush.x + offset.dx, bush.y + offset.dy, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
 
   function drawRock(rock) {
@@ -1283,6 +1515,154 @@
       ctx.arc(mx, my - stemH, capR, Math.PI, 0);
       ctx.closePath();
       ctx.fill();
+    }
+  }
+
+  function drawFallenLog(log) {
+    const { x1, y1, x2, y2, thickness, moss } = log;
+    const angle = Math.atan2(y2 - y1, x2 - x1);
+    const length = Math.hypot(x2 - x1, y2 - y1);
+    const midX = (x1 + x2) * 0.5;
+    const midY = (y1 + y2) * 0.5;
+
+    ctx.save();
+    ctx.translate(midX, midY);
+    ctx.rotate(angle);
+
+    // Shadow
+    ctx.fillStyle = "rgba(2, 9, 7, 0.48)";
+    ctx.beginPath();
+    ctx.ellipse(0, thickness * 0.42, length * 0.52, thickness * 0.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Bark body
+    const barkGrad = ctx.createLinearGradient(0, -thickness * 0.5, 0, thickness * 0.5);
+    barkGrad.addColorStop(0, "#1d2d2a");
+    barkGrad.addColorStop(0.5, "#15221f");
+    barkGrad.addColorStop(1, "#0b1312");
+    ctx.fillStyle = barkGrad;
+    ctx.beginPath();
+    ctx.roundRect(-length * 0.5, -thickness * 0.5, length, thickness, thickness * 0.48);
+    ctx.fill();
+
+    // Top moonlight edge & bark grain lines
+    ctx.strokeStyle = "rgba(116, 232, 255, 0.22)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(-length * 0.42, -thickness * 0.42);
+    ctx.lineTo(length * 0.42, -thickness * 0.42);
+    ctx.stroke();
+
+    // Cut wood ring end
+    ctx.fillStyle = "#293c36";
+    ctx.beginPath();
+    ctx.ellipse(length * 0.45, 0, thickness * 0.25, thickness * 0.42, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(148, 226, 215, 0.28)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    if (moss) {
+      ctx.fillStyle = "#164937";
+      ctx.beginPath();
+      ctx.ellipse(-length * 0.12, -thickness * 0.28, length * 0.2, thickness * 0.24, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+  }
+
+  function drawPlant(plant, timeSec) {
+    const sway = Math.sin(timeSec * 1.8 + plant.phase) * 3.5;
+    ctx.save();
+    ctx.translate(plant.x, plant.y);
+
+    for (let i = 0; i < plant.blades; i += 1) {
+      const spread = (i - (plant.blades - 1) * 0.5) * 6 * plant.scale;
+      const height = (15 + (i % 2) * 5) * plant.scale;
+      ctx.strokeStyle = i % 2 === 0 ? "#184f3b" : "#226c52";
+      ctx.lineWidth = 2.2 * plant.scale;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.quadraticCurveTo(spread * 0.45, -height * 0.55, spread + sway, -height);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawGlowingFlower(flower, timeSec) {
+    const sway = Math.sin(timeSec * 1.6 + flower.phase) * 2.4;
+    const pulse = 0.72 + Math.sin(timeSec * 2.8 + flower.phase) * 0.28;
+    const isCyan = flower.color === "cyan";
+    const glowRgb = isCyan ? "76, 232, 255" : "96, 165, 250";
+    const petalColor = isCyan ? "#8cf4ff" : "#93c5fd";
+
+    const headX = flower.x + sway;
+    const headY = flower.y - 16 * flower.scale;
+
+    ctx.save();
+
+    // Stem
+    ctx.strokeStyle = "#1d5b47";
+    ctx.lineWidth = 2 * flower.scale;
+    ctx.beginPath();
+    ctx.moveTo(flower.x, flower.y);
+    ctx.quadraticCurveTo(flower.x + sway * 0.4, flower.y - 8 * flower.scale, headX, headY);
+    ctx.stroke();
+
+    // Soft blossom glow
+    ctx.globalCompositeOperation = "lighter";
+    const glow = ctx.createRadialGradient(headX, headY, 1, headX, headY, 22 * flower.scale);
+    glow.addColorStop(0, `rgba(${glowRgb}, ${0.55 * pulse})`);
+    glow.addColorStop(1, `rgba(${glowRgb}, 0)`);
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(headX, headY, 22 * flower.scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Petals
+    ctx.fillStyle = petalColor;
+    for (let p = -1; p <= 1; p += 1) {
+      ctx.beginPath();
+      ctx.ellipse(
+        headX + p * 3.5 * flower.scale,
+        headY - (p === 0 ? 2 : 0) * flower.scale,
+        3.2 * flower.scale,
+        5 * flower.scale,
+        p * 0.45,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+
+    ctx.fillStyle = "#e6feff";
+    ctx.beginPath();
+    ctx.arc(headX, headY, 2 * flower.scale, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function drawObstacleFeedback() {
+    for (const obstacle of state.obstacles) {
+      if (obstacle.bumpFlash <= 0.02) {
+        continue;
+      }
+
+      const cx = (obstacle.ax + obstacle.bx) * 0.5;
+      const cy = (obstacle.ay + obstacle.by) * 0.5;
+      const ringRadius = obstacle.radius + 8 + (1 - obstacle.bumpFlash) * 6;
+
+      ctx.save();
+      ctx.strokeStyle = `rgba(116, 243, 255, ${0.48 * obstacle.bumpFlash})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, ringRadius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
     }
   }
 
@@ -1478,28 +1858,42 @@
     drawClearingGround();
 
     for (const tree of state.forest.farTrees) {
-      drawTree(tree);
-    }
-    for (const tree of state.forest.midTrees) {
-      drawTree(tree);
-    }
-    for (const bush of state.forest.bushes) {
-      drawBush(bush);
-    }
-    for (const rock of state.forest.rocks) {
-      drawRock(rock);
-    }
-    for (const cluster of state.forest.mushroomClusters) {
-      drawGlowingMushrooms(cluster, time);
+      drawTree(tree, timeSec);
     }
 
-    drawMagicalLights(state.magicalLights, timeSec);
     drawNavigationPath(timeSec);
-    drawPlayer(state.player, time);
+
+    const ySortedItems = [
+      ...state.forest.midTrees.map((item) => ({ sortY: item.y, draw: () => drawTree(item, timeSec) })),
+      ...state.forest.bushes.map((item) => ({ sortY: item.y + 8, draw: () => drawBush(item) })),
+      ...state.forest.rocks.map((item) => ({ sortY: item.y, draw: () => drawRock(item) })),
+      ...state.forest.fallenLogs.map((item) => ({
+        sortY: Math.max(item.y1, item.y2),
+        draw: () => drawFallenLog(item),
+      })),
+      ...state.forest.plants.map((item) => ({ sortY: item.y, draw: () => drawPlant(item, timeSec) })),
+      ...state.forest.glowingFlowers.map((item) => ({
+        sortY: item.y,
+        draw: () => drawGlowingFlower(item, timeSec),
+      })),
+      ...state.forest.mushroomClusters.map((item) => ({
+        sortY: item.y,
+        draw: () => drawGlowingMushrooms(item, time),
+      })),
+      { sortY: state.player.y + 6, draw: () => drawPlayer(state.player, time) },
+    ];
+
+    ySortedItems.sort((a, b) => a.sortY - b.sortY);
+    for (const entry of ySortedItems) {
+      entry.draw();
+    }
+
+    drawObstacleFeedback();
+    drawMagicalLights(state.magicalLights, timeSec);
     drawDirectionIndicator(timeSec);
 
     for (const tree of state.forest.foreTrees) {
-      drawTree(tree);
+      drawTree(tree, timeSec);
     }
 
     drawAmbientMotes(state.forest.motes, time);
@@ -1589,16 +1983,25 @@
       return;
     }
 
-    player.x = clamp(
+    const nextX = clamp(
       player.x + vector.x * player.speed * dt,
       PLAYER_BOUNDS.minX,
       PLAYER_BOUNDS.maxX
     );
-    player.y = clamp(
+    const nextY = clamp(
       player.y + vector.y * player.speed * dt,
       PLAYER_BOUNDS.minY,
       PLAYER_BOUNDS.maxY
     );
+    const resolved = resolveObstacleCollisions(
+      nextX,
+      nextY,
+      PLAYER_COLLISION_RADIUS,
+      state.obstacles
+    );
+
+    player.x = resolved.x;
+    player.y = resolved.y;
     player.facing = getNextFacing(vector.x, vector.y, player.facing);
     player.isMoving = true;
     player.walkCycle = (player.walkCycle + dt * 11) % (Math.PI * 2);
@@ -1612,6 +2015,7 @@
     state.lastTimestamp = timestamp;
 
     updatePlayer(dt);
+    updateEnvironment(dt);
     updateNavigation(dt);
     updateMagicalLights(dt, timestamp * 0.001);
     renderScene(timestamp);
@@ -1653,6 +2057,7 @@
 
   function init() {
     state.forest = createForestData();
+    state.obstacles = createObstacles(state.forest);
     state.magicalLights = createMagicalLights();
     state.navigation = createNavigationPath(0);
     resizeCanvas();
