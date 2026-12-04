@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Follow Magical Lights</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="game-shell">
+    <canvas id="gameCanvas" aria-label="Enchanted forest game world"></canvas>
+
+    <section id="startScreen" class="start-screen" aria-labelledby="gameTitle">
+      <div class="start-card">
+        <p class="eyebrow">Enchanted Forest Adventure</p>
+        <h1 id="gameTitle">Follow Magical Lights</h1>
+        <p class="description">
+          Step into the mist-veiled woods at twilight and follow ancient cyan
+          lights toward a forgotten shrine hidden deep within the forest.
+        </p>
+        <button id="startButton" type="button" class="start-btn">
+          Start Game
+        </button>
+      </div>
+    </section>
+
+    <header id="gameHud" class="game-hud is-hidden" aria-live="polite">
+      <div class="hud-badge">
+        <span class="hud-dot" aria-hidden="true"></span>
+        <span>Enchanted Clearing &mdash; Starting Point</span>
+      </div>
+    </header>
+  </main>
+
+  <script src="game.js"></script>
+</body>
+</html>
