@@ -28,6 +28,8 @@
   const CAVE_DISCOVERY_RADIUS = 140;
   const CAVE_ENTER_RADIUS = 80;
   const CAVE_EXIT_RADIUS = 72;
+  const CAVE_ALTAR_RADIUS = 92;
+  const CAVE_SHRINE_DOOR_RADIUS = 74;
   const CAVE_GUIDE_ACTIVATION_RADIUS = 78;
   const CAVE_INTERIOR_BOUNDS = {
     minX: 110,
@@ -35,6 +37,15 @@
     minY: 185,
     maxY: 640,
   };
+
+  const CAVE_SYMBOLS = [
+    { id: "sun", name: "Solar", rgb: "76, 232, 255", hex: "#67f3ff" },
+    { id: "crescent", name: "Lunar", rgb: "96, 165, 250", hex: "#60a5fa" },
+    { id: "wave", name: "Tide", rgb: "56, 189, 248", hex: "#38bdf8" },
+    { id: "spiral", name: "Aether", rgb: "192, 132, 252", hex: "#c084fc" },
+    { id: "triad", name: "Shrine", rgb: "167, 139, 250", hex: "#a78bfa" },
+  ];
+  const PUZZLE_SEQUENCE_LENGTH = 4;
 
   const LEVEL_CONFIGS = [
     {
@@ -107,6 +118,8 @@
       caveEntrance: { x: 1055, y: 268 },
       caveSpawn: { x: 255, y: 535 },
       caveExit: { x: 215, y: 585 },
+      caveAltar: { x: 620, y: 345 },
+      caveShrineDoor: { x: 1045, y: 265 },
       caveReturnPoint: { x: 1005, y: 332 },
     },
   ];
@@ -217,6 +230,7 @@
       completedLevels: new Set(),
       caveDiscovered: false,
       caveEntered: false,
+      cavePuzzleSolved: false,
       phase8Unlocked: false,
     },
     toastTimer: 0,
@@ -438,6 +452,239 @@
     }
   }
 
+  function generateSymbolPuzzle() {
+    const pool = CAVE_SYMBOLS.map((sym) => sym.id);
+    for (let i = pool.length - 1; i > 0; i -= 1) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+    }
+
+    const selectionFlash = {};
+    for (const sym of CAVE_SYMBOLS) {
+      selectionFlash[sym.id] = 0;
+    }
+
+    return {
+      symbols: CAVE_SYMBOLS,
+      targetSequence: pool.slice(0, PUZZLE_SEQUENCE_LENGTH),
+      selectedSequence: [],
+      cursorIndex: 0,
+      clueActive: false,
+      clueStep: 0,
+      clueTimer: 0,
+      highlightedSymbolId: null,
+      solved: state.progress.cavePuzzleSolved,
+      errorTimer: 0,
+      statusMessage: state.progress.cavePuzzleSolved
+        ? "Ancient Symbols Aligned! Cave Exit Unlocked."
+        : "Watch the magical light clues...",
+      statusType: state.progress.cavePuzzleSolved ? "success" : "info",
+      selectionFlash,
+      autoCloseTimer: 0,
+    };
+  }
+
+  function startSymbolClues() {
+    const puzzle = state.cave && state.cave.puzzle;
+    if (!puzzle || puzzle.solved) {
+      return;
+    }
+    puzzle.clueActive = true;
+    puzzle.clueStep = 0;
+    puzzle.clueTimer = 0;
+    puzzle.highlightedSymbolId = puzzle.targetSequence[0];
+    puzzle.statusType = "info";
+    puzzle.statusMessage = `Observe the magical light clues... (1 / ${PUZZLE_SEQUENCE_LENGTH})`;
+  }
+
+  function openSymbolPuzzle() {
+    const cave = state.cave;
+    if (!cave || state.sceneMode !== "cave") {
+      return;
+    }
+    clearInputState();
+    cave.puzzleOpen = true;
+    const { puzzle } = cave;
+    if (!puzzle.solved && puzzle.selectedSequence.length === 0 && !puzzle.clueActive) {
+      startSymbolClues();
+    }
+    updateHudStatus();
+  }
+
+  function closeSymbolPuzzle() {
+    if (!state.cave) {
+      return;
+    }
+    state.cave.puzzleOpen = false;
+    clearInputState();
+    updateHudStatus();
+  }
+
+  function navigateSymbolCursor(delta) {
+    const puzzle = state.cave && state.cave.puzzle;
+    if (!puzzle) {
+      return;
+    }
+    const count = puzzle.symbols.length;
+    puzzle.cursorIndex = (puzzle.cursorIndex + delta + count) % count;
+  }
+
+  function validateSymbolSequence() {
+    const puzzle = state.cave && state.cave.puzzle;
+    if (!puzzle) {
+      return false;
+    }
+
+    const matches =
+      puzzle.selectedSequence.length === puzzle.targetSequence.length &&
+      puzzle.selectedSequence.every((id, index) => id === puzzle.targetSequence[index]);
+
+    if (matches) {
+      puzzle.solved = true;
+      puzzle.clueActive = false;
+      puzzle.highlightedSymbolId = null;
+      puzzle.errorTimer = 0;
+      puzzle.statusType = "success";
+      puzzle.statusMessage = "Ancient Symbols Aligned! Cave Exit Unlocked!";
+      puzzle.autoCloseTimer = 1.35;
+      state.progress.cavePuzzleSolved = true;
+      showDiscoveryToast("Cave Exit Unlocked! Step through the glowing passage.", 3.6);
+      updateHudStatus();
+      return true;
+    }
+
+    puzzle.statusType = "error";
+    puzzle.statusMessage = "Incorrect sequence! Press Backspace or R to retry.";
+    puzzle.errorTimer = 1.05;
+    updateHudStatus();
+    return false;
+  }
+
+  function selectCurrentSymbol() {
+    const puzzle = state.cave && state.cave.puzzle;
+    if (!puzzle) {
+      return;
+    }
+    if (puzzle.solved) {
+      closeSymbolPuzzle();
+      return;
+    }
+    if (puzzle.clueActive) {
+      return;
+    }
+    if (puzzle.errorTimer > 0) {
+      puzzle.selectedSequence = [];
+      puzzle.errorTimer = 0;
+    }
+
+    const symbol = puzzle.symbols[puzzle.cursorIndex];
+    if (!symbol) {
+      return;
+    }
+
+    if (puzzle.selectedSequence.includes(symbol.id)) {
+      puzzle.statusType = "error";
+      puzzle.statusMessage = `${symbol.name} already selected! Pick another or press Backspace.`;
+      updateHudStatus();
+      return;
+    }
+
+    puzzle.selectedSequence.push(symbol.id);
+    puzzle.selectionFlash[symbol.id] = 1;
+
+    if (puzzle.selectedSequence.length < puzzle.targetSequence.length) {
+      puzzle.statusType = "info";
+      puzzle.statusMessage = `Selected ${puzzle.selectedSequence.length} / ${puzzle.targetSequence.length} symbols`;
+      updateHudStatus();
+    } else {
+      validateSymbolSequence();
+    }
+  }
+
+  function removeLastSymbolSelection() {
+    const puzzle = state.cave && state.cave.puzzle;
+    if (!puzzle || puzzle.solved || puzzle.clueActive) {
+      return;
+    }
+    if (puzzle.selectedSequence.length === 0) {
+      return;
+    }
+    puzzle.selectedSequence.pop();
+    puzzle.errorTimer = 0;
+    puzzle.statusType = "info";
+    puzzle.statusMessage = `Selected ${puzzle.selectedSequence.length} / ${puzzle.targetSequence.length} symbols`;
+    updateHudStatus();
+  }
+
+  function resetSymbolPuzzle() {
+    const puzzle = state.cave && state.cave.puzzle;
+    if (!puzzle || puzzle.solved) {
+      return;
+    }
+    puzzle.selectedSequence = [];
+    puzzle.errorTimer = 0;
+    startSymbolClues();
+    updateHudStatus();
+  }
+
+  function updateSymbolPuzzle(dt) {
+    const cave = state.cave;
+    if (!cave || !cave.puzzle) {
+      return;
+    }
+
+    const { puzzle } = cave;
+    for (const sym of puzzle.symbols) {
+      if (puzzle.selectionFlash[sym.id] > 0) {
+        puzzle.selectionFlash[sym.id] = Math.max(0, puzzle.selectionFlash[sym.id] - dt * 2.2);
+      }
+    }
+
+    // Door opening animation once solved
+    const targetDoor = puzzle.solved ? 1 : 0;
+    cave.doorOpenProgress += (targetDoor - cave.doorOpenProgress) * Math.min(1, dt * 3.2);
+
+    if (puzzle.autoCloseTimer > 0) {
+      puzzle.autoCloseTimer = Math.max(0, puzzle.autoCloseTimer - dt);
+      if (puzzle.autoCloseTimer === 0 && cave.puzzleOpen) {
+        closeSymbolPuzzle();
+      }
+    }
+
+    if (puzzle.errorTimer > 0) {
+      puzzle.errorTimer = Math.max(0, puzzle.errorTimer - dt);
+      if (puzzle.errorTimer === 0 && !puzzle.solved) {
+        puzzle.selectedSequence = [];
+        puzzle.statusType = "info";
+        puzzle.statusMessage = `Select ${PUZZLE_SEQUENCE_LENGTH} symbols in order (R to replay clues)`;
+        updateHudStatus();
+      }
+    }
+
+    if (puzzle.clueActive) {
+      const stepDuration = 0.9;
+      const litDuration = 0.66;
+      puzzle.clueTimer += dt;
+      const stepIndex = Math.floor(puzzle.clueTimer / stepDuration);
+      const stepElapsed = puzzle.clueTimer - stepIndex * stepDuration;
+
+      if (stepIndex >= puzzle.targetSequence.length) {
+        puzzle.clueActive = false;
+        puzzle.highlightedSymbolId = null;
+        puzzle.statusType = "info";
+        puzzle.statusMessage = `Select ${PUZZLE_SEQUENCE_LENGTH} symbols in order (Arrows + Enter)`;
+        updateHudStatus();
+      } else {
+        puzzle.clueStep = stepIndex;
+        puzzle.highlightedSymbolId =
+          stepElapsed <= litDuration ? puzzle.targetSequence[stepIndex] : null;
+        puzzle.statusMessage = `Observe the magical light clues... (${stepIndex + 1} / ${PUZZLE_SEQUENCE_LENGTH})`;
+      }
+    }
+  }
+
   function createCaveState(levelIndex) {
     const config = LEVEL_CONFIGS[levelIndex];
     const guideLights = config.guideLights.map((pt, index) => ({
@@ -487,11 +734,18 @@
       entrance: { ...config.caveEntrance },
       caveSpawn: { ...config.caveSpawn },
       caveExit: { ...config.caveExit },
+      caveAltar: { ...config.caveAltar },
+      caveShrineDoor: { ...config.caveShrineDoor },
       caveReturnPoint: { ...config.caveReturnPoint },
       discovered: state.progress.caveDiscovered,
       revealProgress: state.progress.caveDiscovered ? 1 : 0,
       isPlayerNearEntrance: false,
       isPlayerNearExit: false,
+      isPlayerNearAltar: false,
+      isPlayerNearShrineDoor: false,
+      puzzleOpen: false,
+      doorOpenProgress: state.progress.cavePuzzleSolved ? 1 : 0,
+      puzzle: generateSymbolPuzzle(),
       interiorCrystals,
       interiorBoulders,
       particles,
@@ -528,6 +782,7 @@
     }
 
     state.sceneMode = targetScene;
+    cave.puzzleOpen = false;
     if (targetScene === "cave") {
       state.obstacles = state.caveInteriorObstacles;
       state.player.x = cave.caveSpawn.x;
@@ -611,8 +866,26 @@
       cave.isPlayerNearExit = false;
     } else {
       const exitDist = Math.hypot(px - cave.caveExit.x, py - cave.caveExit.y);
+      const altarDist = Math.hypot(px - cave.caveAltar.x, py - cave.caveAltar.y);
+      const doorDist = Math.hypot(px - cave.caveShrineDoor.x, py - cave.caveShrineDoor.y);
+
       cave.isPlayerNearExit = exitDist <= CAVE_EXIT_RADIUS;
+      cave.isPlayerNearAltar = altarDist <= CAVE_ALTAR_RADIUS;
+      cave.isPlayerNearShrineDoor = doorDist <= CAVE_SHRINE_DOOR_RADIUS;
       cave.isPlayerNearEntrance = false;
+
+      updateSymbolPuzzle(dt);
+
+      if (
+        cave.puzzle.solved &&
+        cave.doorOpenProgress > 0.72 &&
+        cave.isPlayerNearShrineDoor &&
+        !cave.puzzleOpen &&
+        !state.levelCompleted
+      ) {
+        completeCurrentLevel();
+        return;
+      }
     }
 
     updateHudStatus();
@@ -855,7 +1128,15 @@
 
   function createNavigationPath(levelIndex) {
     const config = LEVEL_CONFIGS[levelIndex] || LEVEL_CONFIGS[0];
-    if (config.type === "river") {
+    if (config.type === "cave") {
+      completionTitle.textContent = "Cave Puzzle Complete!";
+      completionMessage.textContent =
+        "You deciphered the magical light clues, aligned the ancient symbols, and unlocked the passage ahead.";
+      unlockNotice.textContent = "Next Area Unlocked: Ancient Shrine Chamber";
+      unlockNotice.classList.remove("is-hidden");
+      nextLevelButton.textContent = "Play From Level 1";
+      nextLevelButton.dataset.action = "restart-all";
+    } else if (config.type === "river") {
       return null;
     }
     const nodes = config.waypoints.map((point, index) => ({
@@ -994,22 +1275,47 @@
   function updateHudStatus() {
     if (isCaveLevel() && state.cave) {
       const cave = state.cave;
+      const { puzzle } = cave;
       const isInside = state.sceneMode === "cave";
-      const levelText = isInside ? "Hidden Cave Interior" : cave.levelName;
-      const progressText = state.progress.phase8Unlocked
-        ? "Cave Entered • Phase 8 Unlocked"
-        : cave.discovered
-          ? "Cave Discovered (1 / 1)"
-          : "Cave: Hidden (0 / 1)";
+      const levelText = isInside ? "Hidden Cave — Symbol Chamber" : cave.levelName;
+      let progressText = "Cave: Hidden (0 / 1)";
+
+      if (isInside) {
+        progressText = puzzle.solved
+          ? "Puzzle Solved • Exit Open"
+          : `Symbols: ${puzzle.selectedSequence.length} / ${puzzle.targetSequence.length}`;
+      } else if (state.progress.cavePuzzleSolved) {
+        progressText = "Cave Puzzle Complete";
+      } else if (cave.discovered) {
+        progressText = "Cave Discovered (1 / 1)";
+      }
 
       let routeMode = "normal";
       let routeText = "Follow the glowing lights to locate the hidden cave";
 
       if (isInside) {
-        routeMode = "is-ready";
-        routeText = cave.isPlayerNearExit
-          ? "Press Enter or Escape to return to the forest"
-          : "Explore the crystal cavern • Press Escape to return";
+        if (cave.puzzleOpen) {
+          routeMode =
+            puzzle.statusType === "error"
+              ? "is-off-path"
+              : puzzle.statusType === "success"
+                ? "is-ready"
+                : "normal";
+          routeText = puzzle.statusMessage;
+        } else if (puzzle.solved) {
+          routeMode = "is-ready";
+          routeText = cave.isPlayerNearShrineDoor
+            ? "Press Enter to enter the unlocked Cave Exit"
+            : "Cave Exit unlocked! Walk into the glowing passage";
+        } else if (cave.isPlayerNearAltar) {
+          routeMode = "is-ready";
+          routeText = "Press Enter to solve the Ancient Symbol Puzzle";
+        } else if (cave.isPlayerNearExit) {
+          routeMode = "is-ready";
+          routeText = "Press Enter or Escape to return to the forest";
+        } else {
+          routeText = "Approach the glowing Symbol Altar and press Enter";
+        }
       } else if (cave.isPlayerNearEntrance) {
         routeMode = "is-ready";
         routeText = "Press Enter to enter the hidden cave";
@@ -1038,9 +1344,11 @@
         hudCache.routeMode = routeMode;
       }
       if (hudControlsLabel) {
-        const controlsText = isInside
-          ? "Move: WASD / Arrows • Escape: Forest"
-          : "Move: WASD / Arrows • Enter: Enter Cave";
+        const controlsText = !isInside
+          ? "Move: WASD / Arrows • Enter: Enter Cave"
+          : cave.puzzleOpen
+            ? "Arrows: Navigate • Enter: Select • Backspace: Undo • R: Reset • Esc: Close"
+            : "Move: WASD / Arrows • Enter: Altar / Exit • Esc: Forest";
         if (hudControlsLabel.textContent !== controlsText) {
           hudControlsLabel.textContent = controlsText;
         }
@@ -1160,7 +1468,15 @@
     const nextConfig = hasNextLevel ? LEVEL_CONFIGS[state.levelIndex + 1] : null;
     completionEyebrow.textContent = config.name;
 
-    if (config.type === "river") {
+    if (config.type === "cave") {
+      completionTitle.textContent = "Cave Puzzle Complete!";
+      completionMessage.textContent =
+        "You deciphered the magical light clues, aligned the ancient symbols, and unlocked the passage ahead.";
+      unlockNotice.textContent = "Next Area Unlocked: Ancient Shrine Chamber";
+      unlockNotice.classList.remove("is-hidden");
+      nextLevelButton.textContent = "Play From Level 1";
+      nextLevelButton.dataset.action = "restart-all";
+    } else if (config.type === "river") {
       completionTitle.textContent = "River Crossed!";
       completionMessage.textContent =
         "You followed the magical lights across every safe stepping stone and reached the eastern bank.";
@@ -1526,7 +1842,14 @@
     if (isCaveLevel() && state.cave) {
       const cave = state.cave;
       if (state.sceneMode === "cave") {
-        return null;
+        if (cave.puzzleOpen) {
+          return null;
+        }
+        return {
+          point: cave.puzzle.solved ? cave.caveShrineDoor : cave.caveAltar,
+          isOffPath: false,
+          offPathIntensity: 0,
+        };
       }
       if (!cave.discovered && cave.activeGuideIndex < cave.guideLights.length) {
         return {
@@ -1918,6 +2241,17 @@
         bx: boulder.x + boulder.width * 0.2,
         by: boulder.y - boulder.height * 0.25,
         radius: boulder.height * 0.44,
+        bumpFlash: 0,
+      });
+    }
+    if (cave.caveAltar) {
+      obstacles.push({
+        type: "altar",
+        ax: cave.caveAltar.x,
+        ay: cave.caveAltar.y,
+        bx: cave.caveAltar.x,
+        by: cave.caveAltar.y,
+        radius: 26,
         bumpFlash: 0,
       });
     }
@@ -2864,6 +3198,436 @@
     ctx.restore();
   }
 
+  function drawAncientGlyph(symbolId, cx, cy, size, strokeColor, lineWidth = 2.4) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.strokeStyle = strokeColor;
+    ctx.fillStyle = strokeColor;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    if (symbolId === "sun") {
+      ctx.beginPath();
+      ctx.arc(0, 0, size * 0.42, 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 8; i += 1) {
+        const a = (i / 8) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * size * 0.62, Math.sin(a) * size * 0.62);
+        ctx.lineTo(Math.cos(a) * size * 0.92, Math.sin(a) * size * 0.92);
+        ctx.stroke();
+      }
+    } else if (symbolId === "crescent") {
+      ctx.beginPath();
+      ctx.arc(-size * 0.08, 0, size * 0.68, Math.PI * 0.35, Math.PI * 1.65);
+      ctx.quadraticCurveTo(
+        -size * 0.28,
+        0,
+        -size * 0.08 + Math.cos(Math.PI * 0.35) * size * 0.68,
+        Math.sin(Math.PI * 0.35) * size * 0.68
+      );
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(size * 0.46, -size * 0.28, size * 0.1, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (symbolId === "wave") {
+      for (let row = -1; row <= 1; row += 1) {
+        const yOff = row * size * 0.36;
+        ctx.beginPath();
+        ctx.moveTo(-size * 0.78, yOff);
+        ctx.quadraticCurveTo(-size * 0.38, yOff - size * 0.26, 0, yOff);
+        ctx.quadraticCurveTo(size * 0.38, yOff + size * 0.26, size * 0.78, yOff);
+        ctx.stroke();
+      }
+    } else if (symbolId === "spiral") {
+      ctx.beginPath();
+      const turns = 2.4;
+      const steps = 42;
+      for (let i = 0; i <= steps; i += 1) {
+        const t = i / steps;
+        const angle = t * turns * Math.PI * 2;
+        const r = t * size * 0.8;
+        const px = Math.cos(angle) * r;
+        const py = Math.sin(angle) * r;
+        if (i === 0) {
+          ctx.moveTo(px, py);
+        } else {
+          ctx.lineTo(px, py);
+        }
+      }
+      ctx.stroke();
+    } else {
+      // Sacred Shrine Triad
+      const topY = -size * 0.72;
+      const baseY = size * 0.58;
+      const halfW = size * 0.74;
+      ctx.beginPath();
+      ctx.moveTo(0, topY);
+      ctx.lineTo(halfW, baseY);
+      ctx.lineTo(-halfW, baseY);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(0, size * 0.12, size * 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawSymbolAltar(timeSec) {
+    const cave = state.cave;
+    if (!cave) {
+      return;
+    }
+
+    const { x, y } = cave.caveAltar;
+    const solved = cave.puzzle.solved;
+    const pulse = 0.86 + Math.sin(timeSec * 3.1) * 0.14;
+
+    ctx.save();
+
+    // Altar glow
+    ctx.globalCompositeOperation = "lighter";
+    const glow = ctx.createRadialGradient(x, y - 6, 4, x, y - 6, 68 * pulse);
+    glow.addColorStop(0, solved ? "rgba(165, 251, 255, 0.75)" : "rgba(192, 132, 252, 0.55)");
+    glow.addColorStop(0.5, solved ? "rgba(76, 232, 255, 0.3)" : "rgba(59, 130, 246, 0.28)");
+    glow.addColorStop(1, "rgba(59, 130, 246, 0)");
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(x, y - 6, 68 * pulse, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalCompositeOperation = "source-over";
+
+    // Stone pedestal base
+    ctx.fillStyle = "#122132";
+    ctx.strokeStyle = solved ? "rgba(116, 243, 255, 0.85)" : "rgba(167, 139, 250, 0.7)";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(x, y + 6, 30, 14, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Floating rune tablet above altar
+    const hoverY = y - 18 + Math.sin(timeSec * 2.5) * 3;
+    drawAncientGlyph(
+      "triad",
+      x,
+      hoverY,
+      14,
+      solved ? "#a5f8ff" : "#d8b4fe",
+      2
+    );
+
+    if (cave.isPlayerNearAltar && !cave.puzzleOpen) {
+      const label = solved
+        ? "Altar Aligned ✓ (Enter to view)"
+        : "Press Enter: Ancient Symbol Puzzle";
+      const pillW = solved ? 206 : 246;
+      const py = y - 48;
+
+      ctx.fillStyle = "rgba(6, 18, 30, 0.9)";
+      ctx.strokeStyle = solved ? "rgba(103, 243, 255, 0.7)" : "rgba(192, 132, 252, 0.78)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(x - pillW * 0.5, py - 15, pillW, 28, 14);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#eefcff";
+      ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(label, x, py - 1);
+    }
+
+    ctx.restore();
+  }
+
+  function drawCaveExitDoor(timeSec) {
+    const cave = state.cave;
+    if (!cave) {
+      return;
+    }
+
+    const { x, y } = cave.caveShrineDoor;
+    const open = cave.doorOpenProgress;
+    const solved = cave.puzzle.solved;
+    const pulse = 0.86 + Math.sin(timeSec * 3.2) * 0.14;
+
+    ctx.save();
+
+    // Radiant portal behind the stone doors
+    const auraR = (68 + open * 36) * pulse;
+    const archGlow = ctx.createRadialGradient(x, y, 4, x, y, auraR);
+    if (solved) {
+      archGlow.addColorStop(0, `rgba(224, 253, 255, ${0.45 + open * 0.5})`);
+      archGlow.addColorStop(0.45, `rgba(76, 232, 255, ${0.25 + open * 0.35})`);
+      archGlow.addColorStop(0.8, `rgba(167, 139, 250, ${0.15 + open * 0.2})`);
+      archGlow.addColorStop(1, "rgba(59, 130, 246, 0)");
+    } else {
+      archGlow.addColorStop(0, "rgba(96, 165, 250, 0.32)");
+      archGlow.addColorStop(0.6, "rgba(37, 99, 235, 0.12)");
+      archGlow.addColorStop(1, "rgba(6, 16, 32, 0)");
+    }
+    ctx.fillStyle = archGlow;
+    ctx.beginPath();
+    ctx.arc(x, y, auraR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Doorway frame
+    const halfW = 38;
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(x, y, halfW, Math.PI, 0);
+    ctx.lineTo(x + halfW, y + 30);
+    ctx.lineTo(x - halfW, y + 30);
+    ctx.closePath();
+    ctx.fillStyle = solved ? "#092a3c" : "#050b16";
+    ctx.fill();
+    ctx.clip();
+
+    // Glowing swirling portal interior visible as doors slide open
+    if (open > 0.03) {
+      const portalGrad = ctx.createRadialGradient(x, y + 4, 2, x, y + 4, 40 * open);
+      portalGrad.addColorStop(0, "rgba(224, 254, 255, 0.95)");
+      portalGrad.addColorStop(0.45, "rgba(76, 232, 255, 0.65)");
+      portalGrad.addColorStop(0.85, "rgba(167, 139, 250, 0.35)");
+      portalGrad.addColorStop(1, "rgba(59, 130, 246, 0)");
+      ctx.fillStyle = portalGrad;
+      ctx.fillRect(x - halfW, y - halfW, halfW * 2, halfW + 30);
+    }
+
+    // Sliding stone double doors
+    const slideOffset = open * (halfW + 4);
+    ctx.fillStyle = "#162638";
+    ctx.strokeStyle = "rgba(125, 211, 252, 0.45)";
+    ctx.lineWidth = 1.5;
+
+    ctx.fillRect(x - halfW - slideOffset, y - halfW, halfW, halfW + 30);
+    ctx.strokeRect(x - halfW - slideOffset, y - halfW, halfW, halfW + 30);
+
+    ctx.fillRect(x + slideOffset, y - halfW, halfW, halfW + 30);
+    ctx.strokeRect(x + slideOffset, y - halfW, halfW, halfW + 30);
+    ctx.restore();
+
+    // Outer stone arch outline
+    ctx.strokeStyle = solved ? "rgba(116, 243, 255, 0.85)" : "rgba(125, 211, 252, 0.5)";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(x, y, halfW, Math.PI, 0);
+    ctx.lineTo(x + halfW, y + 30);
+    ctx.lineTo(x - halfW, y + 30);
+    ctx.closePath();
+    ctx.stroke();
+
+    // Lock emblem on closed door
+    if (open < 0.5) {
+      ctx.globalAlpha = 1 - open * 2;
+      drawAncientGlyph("spiral", x, y + 2, 12, "rgba(192, 132, 252, 0.85)", 1.8);
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.fillStyle = solved ? "#c4f9ff" : "rgba(186, 230, 253, 0.85)";
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(
+      solved
+        ? cave.isPlayerNearShrineDoor
+          ? "Cave Exit Unlocked — Enter Passage"
+          : "Cave Exit Unlocked!"
+        : "Cave Exit (Locked — Solve Symbol Puzzle)",
+      x - 10,
+      y - 50
+    );
+
+    ctx.restore();
+  }
+
+  function drawSymbolPuzzleOverlay(timeSec) {
+    const cave = state.cave;
+    if (!cave || !cave.puzzleOpen) {
+      return;
+    }
+
+    const { puzzle } = cave;
+    const panelW = 860;
+    const panelH = 420;
+    const panelX = (WORLD.width - panelW) * 0.5;
+    const panelY = (WORLD.height - panelH) * 0.5;
+
+    ctx.save();
+
+    // Backdrop dim
+    ctx.fillStyle = "rgba(2, 6, 14, 0.72)";
+    ctx.fillRect(-500, -200, WORLD.width + 1000, WORLD.height + 400);
+
+    // Main glassmorphic cave puzzle panel
+    const panelGrad = ctx.createLinearGradient(panelX, panelY, panelX, panelY + panelH);
+    panelGrad.addColorStop(0, "rgba(8, 20, 38, 0.96)");
+    panelGrad.addColorStop(1, "rgba(5, 13, 26, 0.96)");
+    ctx.fillStyle = panelGrad;
+    ctx.strokeStyle =
+      puzzle.statusType === "error"
+        ? "rgba(251, 191, 36, 0.65)"
+        : puzzle.statusType === "success"
+          ? "rgba(103, 243, 255, 0.85)"
+          : "rgba(96, 165, 250, 0.48)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(panelX, panelY, panelW, panelH, 22);
+    ctx.fill();
+    ctx.stroke();
+
+    // Header
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#c084fc";
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("ANCIENT CAVE ALTAR", WORLD.width * 0.5, panelY + 32);
+
+    ctx.fillStyle = "#ecfeff";
+    ctx.font = "700 26px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("Magical Light & Symbol Puzzle", WORLD.width * 0.5, panelY + 62);
+
+    // Status banner
+    const statusColor =
+      puzzle.statusType === "error"
+        ? "#fde68a"
+        : puzzle.statusType === "success"
+          ? "#86efac"
+          : "#a5f3fc";
+    ctx.fillStyle = statusColor;
+    ctx.font = "600 15px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(puzzle.statusMessage, WORLD.width * 0.5, panelY + 96);
+
+    // 5 Ancient Symbol Cards
+    const cardW = 132;
+    const cardH = 148;
+    const gap = 22;
+    const totalW = puzzle.symbols.length * cardW + (puzzle.symbols.length - 1) * gap;
+    const startX = (WORLD.width - totalW) * 0.5;
+    const cardY = panelY + 124;
+
+    for (let i = 0; i < puzzle.symbols.length; i += 1) {
+      const sym = puzzle.symbols[i];
+      const cx = startX + i * (cardW + gap);
+      const isCursor = i === puzzle.cursorIndex && !puzzle.clueActive && !puzzle.solved;
+      const isClueLit = puzzle.clueActive && puzzle.highlightedSymbolId === sym.id;
+      const selectedOrder = puzzle.selectedSequence.indexOf(sym.id);
+      const isSelected = selectedOrder !== -1;
+      const flash = puzzle.selectionFlash[sym.id] || 0;
+      const pulse = 0.85 + Math.sin(timeSec * 4 + i) * 0.15;
+
+      if (isClueLit || isCursor || isSelected || flash > 0.05) {
+        ctx.save();
+        ctx.globalCompositeOperation = "lighter";
+        const glowR = isClueLit ? 88 : 68;
+        const glowAlpha = isClueLit ? 0.65 * pulse : isSelected ? 0.35 : 0.25;
+        const cardGlow = ctx.createRadialGradient(
+          cx + cardW * 0.5,
+          cardY + cardH * 0.48,
+          6,
+          cx + cardW * 0.5,
+          cardY + cardH * 0.48,
+          glowR
+        );
+        cardGlow.addColorStop(0, `rgba(${sym.rgb}, ${glowAlpha})`);
+        cardGlow.addColorStop(1, `rgba(${sym.rgb}, 0)`);
+        ctx.fillStyle = cardGlow;
+        ctx.beginPath();
+        ctx.arc(cx + cardW * 0.5, cardY + cardH * 0.48, glowR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.fillStyle = isClueLit
+        ? `rgba(${sym.rgb}, 0.24)`
+        : isSelected
+          ? "rgba(18, 48, 72, 0.92)"
+          : "rgba(12, 26, 46, 0.86)";
+      ctx.strokeStyle = isClueLit
+        ? "#e0feff"
+        : isCursor
+          ? "#67f3ff"
+          : isSelected
+            ? sym.hex
+            : "rgba(100, 145, 205, 0.34)";
+      ctx.lineWidth = isClueLit || isCursor ? 3 : 1.6;
+      ctx.beginPath();
+      ctx.roundRect(cx, cardY, cardW, cardH, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      const glyphColor = isClueLit ? "#ffffff" : isSelected || isCursor ? sym.hex : "#93c5fd";
+      drawAncientGlyph(sym.id, cx + cardW * 0.5, cardY + 58, 30, glyphColor, isClueLit ? 3.2 : 2.5);
+
+      ctx.fillStyle = isClueLit || isCursor ? "#f0fdff" : "#cbd5e1";
+      ctx.font = "600 14px 'Segoe UI', system-ui, sans-serif";
+      ctx.fillText(sym.name, cx + cardW * 0.5, cardY + 124);
+
+      if (isSelected) {
+        const badgeX = cx + cardW - 18;
+        const badgeY = cardY + 18;
+        ctx.fillStyle = sym.hex;
+        ctx.beginPath();
+        ctx.arc(badgeX, badgeY, 12, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = "#04101d";
+        ctx.font = "700 12px 'Segoe UI', system-ui, sans-serif";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(selectedOrder + 1), badgeX, badgeY + 0.5);
+        ctx.textBaseline = "alphabetic";
+      }
+    }
+
+    // Selected Sequence Progress Slots (4 slots)
+    const slotW = 54;
+    const slotGap = 16;
+    const slotsTotalW = PUZZLE_SEQUENCE_LENGTH * slotW + (PUZZLE_SEQUENCE_LENGTH - 1) * slotGap;
+    const slotsStartX = (WORLD.width - slotsTotalW) * 0.5;
+    const slotY = panelY + 302;
+
+    for (let s = 0; s < PUZZLE_SEQUENCE_LENGTH; s += 1) {
+      const sx = slotsStartX + s * (slotW + slotGap);
+      const chosenId = puzzle.selectedSequence[s];
+      const chosenSym = chosenId ? puzzle.symbols.find((item) => item.id === chosenId) : null;
+
+      ctx.fillStyle = chosenSym ? "rgba(16, 44, 68, 0.9)" : "rgba(9, 20, 36, 0.85)";
+      ctx.strokeStyle =
+        puzzle.statusType === "error" && chosenSym
+          ? "rgba(251, 191, 36, 0.8)"
+          : chosenSym
+            ? chosenSym.hex
+            : "rgba(96, 165, 250, 0.3)";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.roundRect(sx, slotY, slotW, 54, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      if (chosenSym) {
+        drawAncientGlyph(chosenSym.id, sx + slotW * 0.5, slotY + 27, 16, chosenSym.hex, 2.2);
+      } else {
+        ctx.fillStyle = "rgba(148, 163, 184, 0.45)";
+        ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
+        ctx.fillText(String(s + 1), sx + slotW * 0.5, slotY + 32);
+      }
+    }
+
+    ctx.fillStyle = "#9ec8c0";
+    ctx.font = "500 13px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText(
+      "Arrow Keys: Navigate  •  Enter: Select  •  Backspace: Remove Last  •  R: Reset & Replay Clues  •  Esc: Close",
+      WORLD.width * 0.5,
+      panelY + panelH - 24
+    );
+
+    ctx.restore();
+  }
+
   function drawCaveInteriorScene(timeSec) {
     const cave = state.cave;
     if (!cave) {
@@ -2943,34 +3707,13 @@
       ey - 22
     );
 
-    // Deeper ancient shrine passage preview (Phase 8 unlock indicator, non-interactive in Phase 7)
-    const ax = 1045;
-    const ay = 265;
-    const archGlow = ctx.createRadialGradient(ax, ay, 4, ax, ay, 78);
-    archGlow.addColorStop(0, "rgba(96, 165, 250, 0.42)");
-    archGlow.addColorStop(0.6, "rgba(37, 99, 235, 0.14)");
-    archGlow.addColorStop(1, "rgba(6, 16, 32, 0)");
-    ctx.fillStyle = archGlow;
-    ctx.beginPath();
-    ctx.arc(ax, ay, 78, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#040914";
-    ctx.strokeStyle = "rgba(125, 211, 252, 0.55)";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.arc(ax, ay, 36, Math.PI, 0);
-    ctx.lineTo(ax + 36, ay + 28);
-    ctx.lineTo(ax - 36, ay + 28);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = "rgba(186, 230, 253, 0.85)";
-    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
-    ctx.fillText("Ancient Shrine Passage (Phase 8 Unlocked)", ax - 20, ay - 46);
+    // Deeper ancient shrine passage & Cave Exit Door (Phase 8 unlockable)
+    drawCaveExitDoor(timeSec);
 
     ctx.restore();
+
+    // Symbol Altar in center of cavern
+    drawSymbolAltar(timeSec);
 
     // Y-sorted interior boulders, crystal clusters, and explorer
     const caveItems = [
@@ -3012,6 +3755,9 @@
       ctx.fill();
     }
     ctx.restore();
+
+    drawDirectionIndicator(timeSec);
+    drawSymbolPuzzleOverlay(timeSec);
   }
 
   function drawSceneTransition() {
@@ -3513,6 +4259,39 @@
     return KEY_TO_DIRECTION[event.code] || KEY_TO_DIRECTION[event.key.toLowerCase()] || null;
   }
 
+  function handleSymbolPuzzleKey(event) {
+    const cave = state.cave;
+    if (!cave || state.sceneMode !== "cave" || !cave.puzzleOpen) {
+      return false;
+    }
+
+    if (event.key === "ArrowLeft" || event.key === "ArrowUp") {
+      navigateSymbolCursor(-1);
+      return true;
+    }
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") {
+      navigateSymbolCursor(1);
+      return true;
+    }
+    if (event.key === "Enter") {
+      selectCurrentSymbol();
+      return true;
+    }
+    if (event.key === "Backspace") {
+      removeLastSymbolSelection();
+      return true;
+    }
+    if (event.key === "r" || event.key === "R") {
+      resetSymbolPuzzle();
+      return true;
+    }
+    if (event.key === "Escape") {
+      closeSymbolPuzzle();
+      return true;
+    }
+    return false;
+  }
+
   function handleCaveInteractionKey(key) {
     if (!state.started || state.levelCompleted || !isCaveLevel() || state.sceneTransition.active) {
       return false;
@@ -3528,9 +4307,19 @@
         startSceneTransition("cave");
         return true;
       }
-      if (state.sceneMode === "cave" && cave.isPlayerNearExit) {
-        startSceneTransition("forest");
-        return true;
+      if (state.sceneMode === "cave") {
+        if (cave.isPlayerNearAltar) {
+          openSymbolPuzzle();
+          return true;
+        }
+        if (cave.puzzle.solved && cave.isPlayerNearShrineDoor) {
+          completeCurrentLevel();
+          return true;
+        }
+        if (cave.isPlayerNearExit) {
+          startSceneTransition("forest");
+          return true;
+        }
       }
     }
 
@@ -3543,6 +4332,11 @@
   }
 
   function handleKeyDown(event) {
+    if (!event.repeat && handleSymbolPuzzleKey(event)) {
+      event.preventDefault();
+      return;
+    }
+
     if (!event.repeat && (event.key === "Enter" || event.key === "Escape")) {
       if (handleCaveInteractionKey(event.key)) {
         event.preventDefault();
@@ -3615,6 +4409,7 @@
       !state.started ||
       state.levelCompleted ||
       state.sceneTransition.active ||
+      (state.cave && state.cave.puzzleOpen) ||
       (state.river && state.river.splash.active)
     ) {
       player.isMoving = false;
@@ -3716,6 +4511,9 @@
   }
 
   function handleReplayClick() {
+    if (isCaveLevel()) {
+      state.progress.cavePuzzleSolved = false;
+    }
     loadLevel(state.levelIndex);
     replayButton.blur();
   }
