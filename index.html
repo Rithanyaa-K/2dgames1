@@ -25,6 +25,9 @@
           <button id="riverStartButton" type="button" class="secondary-btn">
             Area 3: Enchanted River
           </button>
+          <button id="caveStartButton" type="button" class="secondary-btn">
+            Area 4: Hidden Cave
+          </button>
         </div>
       </div>
     </section>
@@ -41,9 +44,14 @@
         <span id="hudRouteLabel">Follow the glowing cyan light</span>
       </div>
       <div class="hud-badge hud-controls">
-        <span>Move: WASD / Arrow Keys</span>
+        <span id="hudControlsLabel">Move: WASD / Arrow Keys</span>
       </div>
     </header>
+
+    <div id="discoveryToast" class="discovery-toast is-hidden" role="status" aria-live="polite">
+      <span class="hud-dot" aria-hidden="true"></span>
+      <span id="discoveryToastText">Hidden Cave Discovered!</span>
+    </div>
 
     <section id="completionScreen" class="completion-screen is-hidden" aria-labelledby="completionTitle">
       <div class="start-card completion-card">

@@ -25,6 +25,17 @@
   const RIVER_MIN_Y = 205;
   const STONE_STAND_PADDING = 14;
 
+  const CAVE_DISCOVERY_RADIUS = 140;
+  const CAVE_ENTER_RADIUS = 80;
+  const CAVE_EXIT_RADIUS = 72;
+  const CAVE_GUIDE_ACTIVATION_RADIUS = 78;
+  const CAVE_INTERIOR_BOUNDS = {
+    minX: 110,
+    maxX: 1170,
+    minY: 185,
+    maxY: 640,
+  };
+
   const LEVEL_CONFIGS = [
     {
       type: "path",
@@ -81,6 +92,23 @@
       ],
       destination: { x: 1095, y: 455 },
     },
+    {
+      type: "cave",
+      name: "Level 4 — Hidden Cave Approach",
+      shortName: "Hidden Cave",
+      startPoint: { x: 205, y: 585 },
+      guideLights: [
+        { x: 345, y: 545 },
+        { x: 505, y: 475 },
+        { x: 675, y: 435 },
+        { x: 830, y: 365 },
+        { x: 965, y: 315 },
+      ],
+      caveEntrance: { x: 1055, y: 268 },
+      caveSpawn: { x: 255, y: 535 },
+      caveExit: { x: 215, y: 585 },
+      caveReturnPoint: { x: 1005, y: 332 },
+    },
   ];
 
   const LIGHT_PALETTES = {
@@ -128,11 +156,15 @@
   const startScreen = document.getElementById("startScreen");
   const startButton = document.getElementById("startButton");
   const riverStartButton = document.getElementById("riverStartButton");
+  const caveStartButton = document.getElementById("caveStartButton");
   const gameHud = document.getElementById("gameHud");
   const hudLevelLabel = document.getElementById("hudLevelLabel");
   const hudProgressLabel = document.getElementById("hudProgressLabel");
   const hudRouteBadge = document.getElementById("hudRouteBadge");
   const hudRouteLabel = document.getElementById("hudRouteLabel");
+  const hudControlsLabel = document.getElementById("hudControlsLabel");
+  const discoveryToast = document.getElementById("discoveryToast");
+  const discoveryToastText = document.getElementById("discoveryToastText");
   const completionScreen = document.getElementById("completionScreen");
   const completionEyebrow = document.getElementById("completionEyebrow");
   const completionTitle = document.getElementById("completionTitle");
@@ -167,8 +199,27 @@
     obstacles: [],
     forestObstacles: [],
     riverObstacles: [],
+    caveApproachObstacles: [],
+    caveInteriorObstacles: [],
     riverForest: null,
+    caveApproachForest: null,
     river: null,
+    cave: null,
+    sceneMode: "forest",
+    sceneTransition: {
+      active: false,
+      phase: "idle",
+      alpha: 0,
+      duration: 0.42,
+      targetScene: null,
+    },
+    progress: {
+      completedLevels: new Set(),
+      caveDiscovered: false,
+      caveEntered: false,
+      phase8Unlocked: false,
+    },
+    toastTimer: 0,
     navigation: null,
     forest: null,
   };
@@ -365,6 +416,206 @@
 
   function isRiverLevel() {
     return getCurrentLevelConfig().type === "river";
+  }
+
+  function isCaveLevel() {
+    return getCurrentLevelConfig().type === "cave";
+  }
+
+  function showDiscoveryToast(message, duration = 3.2) {
+    discoveryToastText.textContent = message;
+    discoveryToast.classList.remove("is-hidden");
+    state.toastTimer = duration;
+  }
+
+  function updateDiscoveryToast(dt) {
+    if (state.toastTimer <= 0) {
+      return;
+    }
+    state.toastTimer = Math.max(0, state.toastTimer - dt);
+    if (state.toastTimer === 0) {
+      discoveryToast.classList.add("is-hidden");
+    }
+  }
+
+  function createCaveState(levelIndex) {
+    const config = LEVEL_CONFIGS[levelIndex];
+    const guideLights = config.guideLights.map((pt, index) => ({
+      index,
+      x: pt.x,
+      y: pt.y,
+      lit: index === 0,
+      glow: index === 0 ? 1 : 0.16,
+      phase: index * 1.1,
+    }));
+
+    const interiorCrystals = [
+      { x: 185, y: 245, scale: 1.25, color: "cyan", phase: 0.3 },
+      { x: 350, y: 185, scale: 1.1, color: "blue", phase: 1.1 },
+      { x: 560, y: 215, scale: 1.35, color: "cyan", phase: 1.9 },
+      { x: 785, y: 190, scale: 1.2, color: "blue", phase: 2.7 },
+      { x: 1020, y: 215, scale: 1.3, color: "cyan", phase: 3.4 },
+      { x: 430, y: 465, scale: 1.15, color: "blue", phase: 0.8 },
+      { x: 745, y: 455, scale: 1.25, color: "cyan", phase: 2.2 },
+      { x: 965, y: 535, scale: 1.15, color: "blue", phase: 4.1 },
+      { x: 1125, y: 435, scale: 1.3, color: "cyan", phase: 5.0 },
+    ];
+
+    const interiorBoulders = [
+      { x: 435, y: 485, width: 78, height: 42, moss: false },
+      { x: 745, y: 475, width: 84, height: 46, moss: false },
+      { x: 960, y: 555, width: 72, height: 38, moss: false },
+    ];
+
+    const particles = Array.from({ length: 32 }, (_, index) => ({
+      x: 110 + ((index * 173) % 1060),
+      y: 150 + ((index * 127) % 480),
+      radius: 1.6 + (index % 3) * 0.75,
+      speed: 0.4 + (index % 4) * 0.16,
+      phase: index * 0.9,
+      drift: 10 + (index % 3) * 6,
+      color: index % 3 === 0 ? "96, 165, 250" : "94, 242, 255",
+    }));
+
+    return {
+      levelIndex,
+      levelName: config.name,
+      shortName: config.shortName,
+      startPoint: { ...config.startPoint },
+      guideLights,
+      activeGuideIndex: 0,
+      entrance: { ...config.caveEntrance },
+      caveSpawn: { ...config.caveSpawn },
+      caveExit: { ...config.caveExit },
+      caveReturnPoint: { ...config.caveReturnPoint },
+      discovered: state.progress.caveDiscovered,
+      revealProgress: state.progress.caveDiscovered ? 1 : 0,
+      isPlayerNearEntrance: false,
+      isPlayerNearExit: false,
+      interiorCrystals,
+      interiorBoulders,
+      particles,
+    };
+  }
+
+  function revealHiddenCave() {
+    const cave = state.cave;
+    if (!cave || cave.discovered) {
+      return;
+    }
+    cave.discovered = true;
+    state.progress.caveDiscovered = true;
+    showDiscoveryToast("Hidden Cave Discovered! Approach the glowing entrance.");
+    updateHudStatus();
+  }
+
+  function startSceneTransition(targetScene) {
+    const transition = state.sceneTransition;
+    if (transition.active) {
+      return;
+    }
+    clearInputState();
+    transition.active = true;
+    transition.phase = "out";
+    transition.alpha = 0;
+    transition.targetScene = targetScene;
+  }
+
+  function applySceneSwitch(targetScene) {
+    const cave = state.cave;
+    if (!cave) {
+      return;
+    }
+
+    state.sceneMode = targetScene;
+    if (targetScene === "cave") {
+      state.obstacles = state.caveInteriorObstacles;
+      state.player.x = cave.caveSpawn.x;
+      state.player.y = cave.caveSpawn.y;
+      state.player.facing = "right";
+      state.progress.caveEntered = true;
+      state.progress.phase8Unlocked = true;
+      showDiscoveryToast("Entered Hidden Cave — Next Phase Unlocked!", 3.6);
+    } else {
+      state.obstacles = state.caveApproachObstacles;
+      state.player.x = cave.caveReturnPoint.x;
+      state.player.y = cave.caveReturnPoint.y;
+      state.player.facing = "left";
+      showDiscoveryToast("Returned to the Enchanted Forest — Progress Saved.", 2.6);
+    }
+    clearInputState();
+    updateHudStatus();
+  }
+
+  function updateSceneTransition(dt) {
+    const transition = state.sceneTransition;
+    if (!transition.active) {
+      return;
+    }
+
+    const step = dt / transition.duration;
+    if (transition.phase === "out") {
+      transition.alpha = Math.min(1, transition.alpha + step);
+      if (transition.alpha >= 1) {
+        applySceneSwitch(transition.targetScene);
+        transition.phase = "in";
+      }
+    } else if (transition.phase === "in") {
+      transition.alpha = Math.max(0, transition.alpha - step);
+      if (transition.alpha <= 0) {
+        transition.active = false;
+        transition.phase = "idle";
+        transition.targetScene = null;
+      }
+    }
+  }
+
+  function updateCavePuzzle(dt) {
+    const cave = state.cave;
+    if (!cave) {
+      return;
+    }
+
+    const smoothRate = Math.min(1, dt * 5.5);
+    const targetReveal = cave.discovered ? 1 : 0;
+    cave.revealProgress += (targetReveal - cave.revealProgress) * smoothRate;
+
+    if (!state.started || state.sceneTransition.active) {
+      return;
+    }
+
+    const px = state.player.x;
+    const py = state.player.y - 8;
+
+    if (state.sceneMode === "forest") {
+      // Guide lights progressively brighten as the explorer follows them
+      for (let i = 0; i < cave.guideLights.length; i += 1) {
+        const light = cave.guideLights[i];
+        const dist = Math.hypot(px - light.x, py - light.y);
+        if (i <= cave.activeGuideIndex && dist <= CAVE_GUIDE_ACTIVATION_RADIUS) {
+          light.lit = true;
+          if (i === cave.activeGuideIndex && cave.activeGuideIndex + 1 < cave.guideLights.length) {
+            cave.activeGuideIndex += 1;
+            cave.guideLights[cave.activeGuideIndex].lit = true;
+          }
+        }
+        const targetGlow = light.lit ? 1 : i === cave.activeGuideIndex ? 0.85 : 0.16;
+        light.glow += (targetGlow - light.glow) * smoothRate;
+      }
+
+      const entranceDist = Math.hypot(px - cave.entrance.x, py - cave.entrance.y);
+      if (!cave.discovered && entranceDist <= CAVE_DISCOVERY_RADIUS) {
+        revealHiddenCave();
+      }
+      cave.isPlayerNearEntrance = cave.discovered && entranceDist <= CAVE_ENTER_RADIUS;
+      cave.isPlayerNearExit = false;
+    } else {
+      const exitDist = Math.hypot(px - cave.caveExit.x, py - cave.caveExit.y);
+      cave.isPlayerNearExit = exitDist <= CAVE_EXIT_RADIUS;
+      cave.isPlayerNearEntrance = false;
+    }
+
+    updateHudStatus();
   }
 
   function getRiverBoundsAtY(y) {
@@ -741,6 +992,66 @@
   };
 
   function updateHudStatus() {
+    if (isCaveLevel() && state.cave) {
+      const cave = state.cave;
+      const isInside = state.sceneMode === "cave";
+      const levelText = isInside ? "Hidden Cave Interior" : cave.levelName;
+      const progressText = state.progress.phase8Unlocked
+        ? "Cave Entered • Phase 8 Unlocked"
+        : cave.discovered
+          ? "Cave Discovered (1 / 1)"
+          : "Cave: Hidden (0 / 1)";
+
+      let routeMode = "normal";
+      let routeText = "Follow the glowing lights to locate the hidden cave";
+
+      if (isInside) {
+        routeMode = "is-ready";
+        routeText = cave.isPlayerNearExit
+          ? "Press Enter or Escape to return to the forest"
+          : "Explore the crystal cavern • Press Escape to return";
+      } else if (cave.isPlayerNearEntrance) {
+        routeMode = "is-ready";
+        routeText = "Press Enter to enter the hidden cave";
+      } else if (cave.discovered) {
+        routeMode = "is-ready";
+        routeText = "Cave discovered! Walk to the entrance and press Enter";
+      }
+
+      if (hudCache.level !== levelText) {
+        hudLevelLabel.textContent = levelText;
+        hudCache.level = levelText;
+      }
+      if (hudCache.progress !== progressText) {
+        hudProgressLabel.textContent = progressText;
+        hudCache.progress = progressText;
+      }
+      if (hudCache.routeText !== routeText) {
+        hudRouteLabel.textContent = routeText;
+        hudCache.routeText = routeText;
+      }
+      if (hudCache.routeMode !== routeMode) {
+        hudRouteBadge.classList.remove("is-off-path", "is-ready");
+        if (routeMode !== "normal") {
+          hudRouteBadge.classList.add(routeMode);
+        }
+        hudCache.routeMode = routeMode;
+      }
+      if (hudControlsLabel) {
+        const controlsText = isInside
+          ? "Move: WASD / Arrows • Escape: Forest"
+          : "Move: WASD / Arrows • Enter: Enter Cave";
+        if (hudControlsLabel.textContent !== controlsText) {
+          hudControlsLabel.textContent = controlsText;
+        }
+      }
+      return;
+    }
+
+    if (hudControlsLabel && hudControlsLabel.textContent !== "Move: WASD / Arrow Keys") {
+      hudControlsLabel.textContent = "Move: WASD / Arrow Keys";
+    }
+
     if (isRiverLevel() && state.river) {
       const river = state.river;
       const levelText = river.levelName;
@@ -837,6 +1148,7 @@
 
   function completeCurrentLevel() {
     state.levelCompleted = true;
+    state.progress.completedLevels.add(state.levelIndex);
     clearInputState();
 
     const config = getCurrentLevelConfig();
@@ -854,8 +1166,8 @@
         "You followed the magical lights across every safe stepping stone and reached the eastern bank.";
       unlockNotice.textContent = "Next Area Unlocked: Hidden Cave Approach";
       unlockNotice.classList.remove("is-hidden");
-      nextLevelButton.textContent = "Play From Level 1";
-      nextLevelButton.dataset.action = "restart-all";
+      nextLevelButton.textContent = "Play Hidden Cave";
+      nextLevelButton.dataset.action = "next";
     } else {
       completionTitle.textContent = "Destination Reached";
       completionMessage.textContent = `You activated all ${state.navigation.nodes.length} magical lights along the route and reached the glowing marker.`;
@@ -873,16 +1185,29 @@
     const safeIndex = clamp(levelIndex, 0, LEVEL_CONFIGS.length - 1);
     state.levelIndex = safeIndex;
     state.levelCompleted = false;
+    state.sceneMode = "forest";
+    state.sceneTransition.active = false;
+    state.sceneTransition.phase = "idle";
+    state.sceneTransition.alpha = 0;
 
     const config = LEVEL_CONFIGS[safeIndex];
-    if (config.type === "river") {
+    if (config.type === "cave") {
       state.navigation = null;
+      state.river = null;
+      state.cave = createCaveState(safeIndex);
+      state.obstacles = state.caveApproachObstacles;
+      state.player.x = state.cave.startPoint.x;
+      state.player.y = state.cave.startPoint.y;
+    } else if (config.type === "river") {
+      state.navigation = null;
+      state.cave = null;
       state.river = createRiverPuzzle(safeIndex);
       state.obstacles = state.riverObstacles;
       state.player.x = state.river.startPoint.x;
       state.player.y = state.river.startPoint.y;
     } else {
       state.river = null;
+      state.cave = null;
       state.navigation = createNavigationPath(safeIndex);
       state.obstacles = state.forestObstacles;
       state.player.x = state.navigation.startPoint.x;
@@ -1198,6 +1523,25 @@
   }
 
   function getDirectionTarget() {
+    if (isCaveLevel() && state.cave) {
+      const cave = state.cave;
+      if (state.sceneMode === "cave") {
+        return null;
+      }
+      if (!cave.discovered && cave.activeGuideIndex < cave.guideLights.length) {
+        return {
+          point: cave.guideLights[cave.activeGuideIndex],
+          isOffPath: false,
+          offPathIntensity: 0,
+        };
+      }
+      return {
+        point: cave.entrance,
+        isOffPath: false,
+        offPathIntensity: 0,
+      };
+    }
+
     if (isRiverLevel() && state.river) {
       const river = state.river;
       if (river.activeStoneIndex < river.safeStones.length) {
@@ -1474,6 +1818,110 @@
       mushroomClusters,
       motes: state.forest.motes,
     };
+  }
+
+  function createCaveApproachForestData() {
+    const farTrees = [
+      { x: 60, y: 455, height: 290, width: 120, layer: "far", variant: "pine", swayPhase: 0.3, swayAmount: 1.4 },
+      { x: 185, y: 450, height: 320, width: 135, layer: "far", variant: "ancient", swayPhase: 1.1, swayAmount: 1.3 },
+      { x: 330, y: 448, height: 280, width: 115, layer: "far", variant: "willow", swayPhase: 2.0, swayAmount: 1.6 },
+      { x: 485, y: 445, height: 330, width: 140, layer: "far", variant: "pine", swayPhase: 2.8, swayAmount: 1.5 },
+      { x: 645, y: 448, height: 300, width: 125, layer: "far", variant: "ancient", swayPhase: 3.6, swayAmount: 1.2 },
+      { x: 805, y: 442, height: 320, width: 135, layer: "far", variant: "pine", swayPhase: 4.4, swayAmount: 1.5 },
+    ];
+
+    const midTrees = [
+      { x: 95, y: 475, height: 330, width: 150, layer: "mid", variant: "pine", hasVines: true, swayPhase: 0.4, swayAmount: 2.3 },
+      { x: 195, y: 270, height: 260, width: 130, layer: "mid", variant: "willow", hasVines: true, swayPhase: 1.3, swayAmount: 2.6 },
+      { x: 410, y: 255, height: 270, width: 135, layer: "mid", variant: "ancient", hasVines: false, swayPhase: 2.1, swayAmount: 1.8 },
+      { x: 635, y: 215, height: 255, width: 130, layer: "mid", variant: "pine", hasVines: true, swayPhase: 3.0, swayAmount: 2.1 },
+      { x: 545, y: 650, height: 295, width: 145, layer: "mid", variant: "ancient", hasVines: true, swayPhase: 3.8, swayAmount: 2.0 },
+      { x: 855, y: 585, height: 315, width: 155, layer: "mid", variant: "willow", hasVines: true, swayPhase: 4.5, swayAmount: 2.5 },
+      { x: 1185, y: 535, height: 340, width: 160, layer: "mid", variant: "pine", hasVines: false, swayPhase: 0.9, swayAmount: 2.3 },
+    ];
+
+    const foreTrees = [
+      { x: -10, y: 615, height: 470, width: 210, layer: "fore", variant: "pine", hasVines: true, swayPhase: 0.6, swayAmount: 3.0 },
+      { x: 1285, y: 625, height: 485, width: 215, layer: "fore", variant: "willow", hasVines: true, swayPhase: 2.4, swayAmount: 3.2 },
+    ];
+
+    const bushes = [
+      { x: 110, y: 615, radius: 34, tone: "#0e3124", berries: true },
+      { x: 345, y: 645, radius: 34, tone: "#133d2d", berries: false },
+      { x: 445, y: 365, radius: 32, tone: "#0c2b20", berries: true },
+      { x: 745, y: 625, radius: 36, tone: "#154432", berries: true },
+      { x: 1095, y: 565, radius: 38, tone: "#0e3124", berries: false },
+    ];
+
+    // Large rocks framing the hidden cave entrance at (1055, 268) plus forest boulders
+    const rocks = [
+      { x: 970, y: 252, width: 92, height: 54, moss: true },
+      { x: 1055, y: 208, width: 112, height: 66, moss: true },
+      { x: 1142, y: 258, width: 96, height: 56, moss: true },
+      { x: 1192, y: 325, width: 78, height: 46, moss: false },
+      { x: 285, y: 385, width: 64, height: 36, moss: true },
+      { x: 640, y: 560, width: 68, height: 38, moss: true },
+      { x: 985, y: 625, width: 82, height: 44, moss: true },
+    ];
+
+    const fallenLogs = [
+      { x1: 145, y1: 375, x2: 235, y2: 350, thickness: 22, moss: true },
+      { x1: 680, y1: 285, x2: 765, y2: 262, thickness: 24, moss: true },
+      { x1: 930, y1: 495, x2: 1025, y2: 472, thickness: 24, moss: false },
+    ];
+
+    const plants = [
+      { x: 140, y: 540, blades: 5, scale: 1.0, phase: 0.4 },
+      { x: 375, y: 605, blades: 4, scale: 0.9, phase: 1.3 },
+      { x: 585, y: 525, blades: 5, scale: 1.0, phase: 2.1 },
+      { x: 785, y: 470, blades: 4, scale: 0.9, phase: 3.0 },
+      { x: 940, y: 290, blades: 5, scale: 0.95, phase: 3.8 },
+      { x: 1150, y: 360, blades: 5, scale: 1.0, phase: 4.5 },
+    ];
+
+    const glowingFlowers = [
+      { x: 155, y: 635, color: "cyan", scale: 1.0, phase: 0.5 },
+      { x: 430, y: 585, color: "blue", scale: 0.95, phase: 1.4 },
+      { x: 615, y: 390, color: "cyan", scale: 0.9, phase: 2.2 },
+      { x: 805, y: 530, color: "blue", scale: 0.95, phase: 3.1 },
+      { x: 965, y: 345, color: "cyan", scale: 1.05, phase: 3.9 },
+      { x: 1130, y: 345, color: "blue", scale: 1.0, phase: 4.7 },
+    ];
+
+    const mushroomClusters = [
+      { x: 265, y: 625, count: 3, scale: 1.0 },
+      { x: 715, y: 595, count: 3, scale: 0.9 },
+      { x: 938, y: 268, count: 2, scale: 0.9 },
+    ];
+
+    return {
+      farTrees,
+      midTrees,
+      foreTrees,
+      bushes,
+      rocks,
+      fallenLogs,
+      plants,
+      glowingFlowers,
+      mushroomClusters,
+      motes: state.forest.motes,
+    };
+  }
+
+  function createCaveInteriorObstacles(cave) {
+    const obstacles = [];
+    for (const boulder of cave.interiorBoulders) {
+      obstacles.push({
+        type: "rock",
+        ax: boulder.x - boulder.width * 0.2,
+        ay: boulder.y - boulder.height * 0.25,
+        bx: boulder.x + boulder.width * 0.2,
+        by: boulder.y - boulder.height * 0.25,
+        radius: boulder.height * 0.44,
+        bumpFlash: 0,
+      });
+    }
+    return obstacles;
   }
 
   function createObstacles(forest) {
@@ -2246,6 +2694,339 @@
     ctx.restore();
   }
 
+  function drawCrystalCluster(x, y, scale, color, timeSec, intensity = 1) {
+    const pulse = 0.78 + Math.sin(timeSec * 2.6 + x * 0.05) * 0.22;
+    const isCyan = color === "cyan";
+    const glowRgb = isCyan ? "76, 232, 255" : "96, 165, 250";
+    const bodyFill = isCyan ? "#22b8cf" : "#3b82f6";
+    const edgeFill = isCyan ? "#a5f8ff" : "#bfdbfe";
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+
+    // Glow halo
+    ctx.globalCompositeOperation = "lighter";
+    const halo = ctx.createRadialGradient(0, -14, 2, 0, -14, 38);
+    halo.addColorStop(0, `rgba(${glowRgb}, ${0.55 * pulse * intensity})`);
+    halo.addColorStop(1, `rgba(${glowRgb}, 0)`);
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, -14, 38, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Faceted shards
+    const shards = [
+      { dx: -9, h: 20, w: 7, tilt: -0.22 },
+      { dx: 0, h: 30, w: 9, tilt: 0.04 },
+      { dx: 10, h: 22, w: 7, tilt: 0.24 },
+    ];
+    for (const shard of shards) {
+      ctx.save();
+      ctx.translate(shard.dx, 0);
+      ctx.rotate(shard.tilt);
+
+      ctx.fillStyle = bodyFill;
+      ctx.globalAlpha = 0.45 + 0.5 * intensity;
+      ctx.beginPath();
+      ctx.moveTo(-shard.w * 0.5, 0);
+      ctx.lineTo(-shard.w * 0.35, -shard.h * 0.72);
+      ctx.lineTo(0, -shard.h);
+      ctx.lineTo(shard.w * 0.35, -shard.h * 0.72);
+      ctx.lineTo(shard.w * 0.5, 0);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = edgeFill;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
+
+  function drawCaveGuideLights(timeSec) {
+    const cave = state.cave;
+    if (!cave) {
+      return;
+    }
+
+    for (const light of cave.guideLights) {
+      const pulse = 0.84 + Math.sin(timeSec * 3.1 + light.phase) * 0.16;
+      const intensity = light.glow;
+      const floatY = light.y + Math.sin(timeSec * 1.6 + light.phase) * 5;
+      const auraR = (26 + intensity * 30) * pulse;
+
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+
+      const glow = ctx.createRadialGradient(light.x, floatY, 2, light.x, floatY, auraR);
+      glow.addColorStop(0, `rgba(224, 253, 255, ${0.88 * intensity})`);
+      glow.addColorStop(0.35, `rgba(76, 232, 255, ${0.46 * intensity})`);
+      glow.addColorStop(1, "rgba(59, 130, 246, 0)");
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(light.x, floatY, auraR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(205, 252, 255, ${0.4 + intensity * 0.58})`;
+      ctx.beginPath();
+      ctx.arc(light.x, floatY, 5 + intensity * 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    }
+  }
+
+  function drawCaveEntrance(timeSec) {
+    const cave = state.cave;
+    if (!cave) {
+      return;
+    }
+
+    const { x, y } = cave.entrance;
+    const reveal = cave.revealProgress;
+    const pulse = 0.85 + Math.sin(timeSec * 2.8) * 0.15;
+
+    ctx.save();
+
+    // Stone outcrop backdrop around the cave mouth
+    ctx.fillStyle = "#0a1719";
+    ctx.beginPath();
+    ctx.moveTo(x - 102, y + 36);
+    ctx.lineTo(x - 86, y - 54);
+    ctx.lineTo(x - 18, y - 82);
+    ctx.lineTo(x + 48, y - 74);
+    ctx.lineTo(x + 96, y - 34);
+    ctx.lineTo(x + 108, y + 38);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = `rgba(96, 214, 240, ${0.12 + reveal * 0.35})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Cave archway (starts shadowed/hidden, reveals clearly on discovery)
+    const mouthAlpha = 0.45 + reveal * 0.55;
+    ctx.fillStyle = `rgba(2, 6, 10, ${mouthAlpha})`;
+    ctx.beginPath();
+    ctx.arc(x, y - 4, 42, Math.PI, 0);
+    ctx.lineTo(x + 42, y + 32);
+    ctx.lineTo(x - 42, y + 32);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing discovery rim & threshold aura
+    if (reveal > 0.03) {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      const portalGlow = ctx.createRadialGradient(x, y + 6, 6, x, y + 6, 86 * pulse);
+      portalGlow.addColorStop(0, `rgba(116, 243, 255, ${0.42 * reveal})`);
+      portalGlow.addColorStop(0.55, `rgba(59, 130, 246, ${0.2 * reveal})`);
+      portalGlow.addColorStop(1, "rgba(59, 130, 246, 0)");
+      ctx.fillStyle = portalGlow;
+      ctx.beginPath();
+      ctx.arc(x, y + 6, 86 * pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.strokeStyle = `rgba(103, 243, 255, ${0.75 * reveal})`;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.arc(x, y - 4, 42, Math.PI, 0);
+      ctx.stroke();
+    }
+
+    // Nearby crystal clusters (dim before discovery, radiant once discovered)
+    const crystalIntensity = 0.28 + reveal * 0.72;
+    drawCrystalCluster(x - 62, y + 34, 0.9, "cyan", timeSec, crystalIntensity);
+    drawCrystalCluster(x + 64, y + 36, 0.95, "blue", timeSec, crystalIntensity);
+
+    // Floating interaction prompt when near discovered entrance
+    if (cave.isPlayerNearEntrance) {
+      const promptY = y - 62 + Math.sin(timeSec * 3.5) * 3;
+      ctx.fillStyle = "rgba(6, 22, 26, 0.88)";
+      ctx.strokeStyle = "rgba(103, 243, 255, 0.72)";
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.roundRect(x - 114, promptY - 17, 228, 32, 16);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#e6feff";
+      ctx.font = "600 13px 'Segoe UI', system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Press Enter to enter the cave", x, promptY - 1);
+    }
+
+    ctx.restore();
+  }
+
+  function drawCaveInteriorScene(timeSec) {
+    const cave = state.cave;
+    if (!cave) {
+      return;
+    }
+
+    // Deep subterranean background
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, WORLD.height);
+    bgGrad.addColorStop(0, "#02050c");
+    bgGrad.addColorStop(0.5, "#061020");
+    bgGrad.addColorStop(1, "#030913");
+    ctx.fillStyle = bgGrad;
+    ctx.fillRect(-500, -200, WORLD.width + 1000, WORLD.height + 400);
+
+    // Walkable cavern stone floor
+    ctx.save();
+    ctx.fillStyle = "#0b1726";
+    ctx.strokeStyle = "rgba(76, 232, 255, 0.22)";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(84, 155, WORLD.width - 168, WORLD.height - 210, 48);
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle glowing floor cracks
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.14)";
+    ctx.lineWidth = 1.6;
+    const cracks = [
+      [280, 320, 410, 355, 520, 330],
+      [620, 260, 705, 340, 860, 315],
+      [480, 560, 640, 520, 790, 575],
+    ];
+    for (const crack of cracks) {
+      ctx.beginPath();
+      ctx.moveTo(crack[0], crack[1]);
+      ctx.lineTo(crack[2], crack[3]);
+      ctx.lineTo(crack[4], crack[5]);
+      ctx.stroke();
+    }
+
+    // Hanging cavern stalactites along upper rock ceiling
+    ctx.fillStyle = "#070f1b";
+    for (let sx = 120; sx <= 1160; sx += 75) {
+      const sh = 38 + ((sx * 17) % 34);
+      ctx.beginPath();
+      ctx.moveTo(sx - 24, 155);
+      ctx.lineTo(sx, 155 + sh);
+      ctx.lineTo(sx + 24, 155);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Exit archway back to forest (bottom-left)
+    const ex = cave.caveExit.x;
+    const ey = cave.caveExit.y;
+    const exitGlow = ctx.createRadialGradient(ex, ey, 6, ex, ey, 72);
+    exitGlow.addColorStop(0, "rgba(116, 243, 255, 0.45)");
+    exitGlow.addColorStop(0.55, "rgba(22, 101, 84, 0.24)");
+    exitGlow.addColorStop(1, "rgba(6, 22, 26, 0)");
+    ctx.fillStyle = exitGlow;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 72, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = "rgba(116, 243, 255, 0.65)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(ex, ey + 6, 38, 18, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = "#b8f6ff";
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText(
+      cave.isPlayerNearExit ? "Press Enter or Esc to Exit" : "Forest Exit (Esc)",
+      ex,
+      ey - 22
+    );
+
+    // Deeper ancient shrine passage preview (Phase 8 unlock indicator, non-interactive in Phase 7)
+    const ax = 1045;
+    const ay = 265;
+    const archGlow = ctx.createRadialGradient(ax, ay, 4, ax, ay, 78);
+    archGlow.addColorStop(0, "rgba(96, 165, 250, 0.42)");
+    archGlow.addColorStop(0.6, "rgba(37, 99, 235, 0.14)");
+    archGlow.addColorStop(1, "rgba(6, 16, 32, 0)");
+    ctx.fillStyle = archGlow;
+    ctx.beginPath();
+    ctx.arc(ax, ay, 78, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#040914";
+    ctx.strokeStyle = "rgba(125, 211, 252, 0.55)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(ax, ay, 36, Math.PI, 0);
+    ctx.lineTo(ax + 36, ay + 28);
+    ctx.lineTo(ax - 36, ay + 28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "rgba(186, 230, 253, 0.85)";
+    ctx.font = "600 12px 'Segoe UI', system-ui, sans-serif";
+    ctx.fillText("Ancient Shrine Passage (Phase 8 Unlocked)", ax - 20, ay - 46);
+
+    ctx.restore();
+
+    // Y-sorted interior boulders, crystal clusters, and explorer
+    const caveItems = [
+      ...cave.interiorBoulders.map((item) => ({ sortY: item.y, draw: () => drawRock(item) })),
+      ...cave.interiorCrystals.map((item) => ({
+        sortY: item.y + 4,
+        draw: () => drawCrystalCluster(item.x, item.y, item.scale, item.color, timeSec, 1),
+      })),
+      { sortY: state.player.y + 6, draw: () => drawPlayer(state.player, timeSec * 1000) },
+    ];
+    caveItems.sort((a, b) => a.sortY - b.sortY);
+    for (const entry of caveItems) {
+      entry.draw();
+    }
+
+    drawObstacleFeedback();
+
+    // Magical cavern floating particles
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const particle of cave.particles) {
+      const floatY = ((particle.y - timeSec * 16 * particle.speed) % 480 + 480) % 480 + 135;
+      const floatX = particle.x + Math.sin(timeSec * 1.2 + particle.phase) * particle.drift;
+      const alpha = 0.3 + (Math.sin(timeSec * 2.6 + particle.phase) + 1) * 0.3;
+
+      const glow = ctx.createRadialGradient(
+        floatX,
+        floatY,
+        0.5,
+        floatX,
+        floatY,
+        particle.radius * 4.5
+      );
+      glow.addColorStop(0, `rgba(${particle.color}, ${alpha})`);
+      glow.addColorStop(1, `rgba(${particle.color}, 0)`);
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(floatX, floatY, particle.radius * 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawSceneTransition() {
+    const transition = state.sceneTransition;
+    if (!transition.active || transition.alpha <= 0.01) {
+      return;
+    }
+
+    ctx.save();
+    ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+    ctx.fillStyle = `rgba(2, 6, 12, ${transition.alpha})`;
+    ctx.fillRect(0, 0, state.viewWidth, state.viewHeight);
+    ctx.restore();
+  }
+
   function drawGlowingMushrooms(cluster, time) {
     const pulse = 0.72 + Math.sin(time * 0.0025 + cluster.x) * 0.22;
 
@@ -2628,9 +3409,32 @@
   function renderScene(time) {
     const timeSec = time * 0.001;
     const riverMode = isRiverLevel() && state.river;
-    const activeForest = riverMode ? state.riverForest : state.forest;
+    const caveMode = isCaveLevel() && state.cave;
+    const insideCave = caveMode && state.sceneMode === "cave";
 
     ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+
+    if (insideCave) {
+      ctx.fillStyle = "#02050c";
+      ctx.fillRect(0, 0, state.viewWidth, state.viewHeight);
+
+      const { scale, offsetX, offsetY } = getWorldTransform();
+      ctx.save();
+      ctx.translate(offsetX, offsetY);
+      ctx.scale(scale, scale);
+      drawCaveInteriorScene(timeSec);
+      ctx.restore();
+
+      drawSceneTransition();
+      return;
+    }
+
+    const activeForest = riverMode
+      ? state.riverForest
+      : caveMode
+        ? state.caveApproachForest
+        : state.forest;
+
     drawSkyAndMist(time);
 
     const { scale, offsetX, offsetY } = getWorldTransform();
@@ -2651,7 +3455,10 @@
       drawTree(tree, timeSec);
     }
 
-    if (!riverMode) {
+    if (caveMode) {
+      drawCaveGuideLights(timeSec);
+      drawCaveEntrance(timeSec);
+    } else if (!riverMode) {
       drawNavigationPath(timeSec);
     }
 
@@ -2683,7 +3490,7 @@
     drawObstacleFeedback();
     if (riverMode) {
       drawWaterSplash();
-    } else {
+    } else if (!caveMode) {
       drawMagicalLights(state.magicalLights, timeSec);
     }
     drawDirectionIndicator(timeSec);
@@ -2694,6 +3501,8 @@
 
     drawAmbientMotes(activeForest.motes, time);
     ctx.restore();
+
+    drawSceneTransition();
   }
 
   function clamp(value, min, max) {
@@ -2704,7 +3513,43 @@
     return KEY_TO_DIRECTION[event.code] || KEY_TO_DIRECTION[event.key.toLowerCase()] || null;
   }
 
+  function handleCaveInteractionKey(key) {
+    if (!state.started || state.levelCompleted || !isCaveLevel() || state.sceneTransition.active) {
+      return false;
+    }
+
+    const cave = state.cave;
+    if (!cave) {
+      return false;
+    }
+
+    if (key === "Enter") {
+      if (state.sceneMode === "forest" && cave.discovered && cave.isPlayerNearEntrance) {
+        startSceneTransition("cave");
+        return true;
+      }
+      if (state.sceneMode === "cave" && cave.isPlayerNearExit) {
+        startSceneTransition("forest");
+        return true;
+      }
+    }
+
+    if (key === "Escape" && state.sceneMode === "cave") {
+      startSceneTransition("forest");
+      return true;
+    }
+
+    return false;
+  }
+
   function handleKeyDown(event) {
+    if (!event.repeat && (event.key === "Enter" || event.key === "Escape")) {
+      if (handleCaveInteractionKey(event.key)) {
+        event.preventDefault();
+        return;
+      }
+    }
+
     const direction = resolveDirection(event);
     if (!direction) {
       return;
@@ -2766,7 +3611,12 @@
   function updatePlayer(dt) {
     const { player } = state;
 
-    if (!state.started || state.levelCompleted || (state.river && state.river.splash.active)) {
+    if (
+      !state.started ||
+      state.levelCompleted ||
+      state.sceneTransition.active ||
+      (state.river && state.river.splash.active)
+    ) {
       player.isMoving = false;
       return;
     }
@@ -2779,16 +3629,25 @@
       return;
     }
 
-    const minY = isRiverLevel() ? RIVER_MIN_Y : PLAYER_BOUNDS.minY;
+    const insideCave = isCaveLevel() && state.sceneMode === "cave";
+    const bounds = insideCave
+      ? CAVE_INTERIOR_BOUNDS
+      : {
+          minX: PLAYER_BOUNDS.minX,
+          maxX: PLAYER_BOUNDS.maxX,
+          minY: isRiverLevel() ? RIVER_MIN_Y : PLAYER_BOUNDS.minY,
+          maxY: PLAYER_BOUNDS.maxY,
+        };
+
     const nextX = clamp(
       player.x + vector.x * player.speed * dt,
-      PLAYER_BOUNDS.minX,
-      PLAYER_BOUNDS.maxX
+      bounds.minX,
+      bounds.maxX
     );
     const nextY = clamp(
       player.y + vector.y * player.speed * dt,
-      minY,
-      PLAYER_BOUNDS.maxY
+      bounds.minY,
+      bounds.maxY
     );
     const resolved = resolveObstacleCollisions(
       nextX,
@@ -2797,8 +3656,8 @@
       state.obstacles
     );
 
-    player.x = resolved.x;
-    player.y = clamp(resolved.y, minY, PLAYER_BOUNDS.maxY);
+    player.x = clamp(resolved.x, bounds.minX, bounds.maxX);
+    player.y = clamp(resolved.y, bounds.minY, bounds.maxY);
     player.facing = getNextFacing(vector.x, vector.y, player.facing);
     player.isMoving = true;
     player.walkCycle = (player.walkCycle + dt * 11) % (Math.PI * 2);
@@ -2813,7 +3672,13 @@
 
     updatePlayer(dt);
     updateEnvironment(dt);
-    if (isRiverLevel()) {
+    updateSceneTransition(dt);
+    updateDiscoveryToast(dt);
+
+    if (isCaveLevel()) {
+      updateCavePuzzle(dt);
+      state.player.nearLightStrength = 0;
+    } else if (isRiverLevel()) {
       updateRiverPuzzle(dt);
       state.player.nearLightStrength = 0;
     } else {
@@ -2834,6 +3699,9 @@
     startButton.blur();
     if (riverStartButton) {
       riverStartButton.blur();
+    }
+    if (caveStartButton) {
+      caveStartButton.blur();
     }
   }
 
@@ -2861,8 +3729,11 @@
   function init() {
     state.forest = createForestData();
     state.riverForest = createRiverbankForestData();
+    state.caveApproachForest = createCaveApproachForestData();
     state.forestObstacles = createObstacles(state.forest);
     state.riverObstacles = createObstacles(state.riverForest);
+    state.caveApproachObstacles = createObstacles(state.caveApproachForest);
+    state.caveInteriorObstacles = createCaveInteriorObstacles(createCaveState(3));
     state.obstacles = state.forestObstacles;
     state.magicalLights = createMagicalLights();
     state.navigation = createNavigationPath(0);
@@ -2876,6 +3747,9 @@
     startButton.addEventListener("click", () => startGame(0));
     if (riverStartButton) {
       riverStartButton.addEventListener("click", () => startGame(2));
+    }
+    if (caveStartButton) {
+      caveStartButton.addEventListener("click", () => startGame(3));
     }
     nextLevelButton.addEventListener("click", handleNextLevelClick);
     replayButton.addEventListener("click", handleReplayClick);
