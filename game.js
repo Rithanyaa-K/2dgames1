@@ -13,6 +13,29 @@
     maxY: WORLD.height - 18,
   };
 
+  const LIGHT_PROXIMITY_RADIUS = 105;
+
+  const LIGHT_PALETTES = {
+    cyan: {
+      core: "224, 252, 255",
+      mid: "76, 232, 255",
+      outer: "34, 211, 238",
+      sparkle: "165, 248, 255",
+    },
+    blue: {
+      core: "224, 240, 255",
+      mid: "96, 165, 250",
+      outer: "59, 130, 246",
+      sparkle: "191, 219, 254",
+    },
+    gold: {
+      core: "254, 249, 215",
+      mid: "251, 191, 36",
+      outer: "245, 158, 11",
+      sparkle: "253, 230, 138",
+    },
+  };
+
   const KEY_TO_DIRECTION = {
     KeyW: "up",
     ArrowUp: "up",
@@ -55,9 +78,184 @@
       facing: "right",
       isMoving: false,
       walkCycle: 0,
+      nearLightStrength: 0,
     },
+    magicalLights: [],
     forest: null,
   };
+
+  function createLightSparkles(count, seed) {
+    return Array.from({ length: count }, (_, index) => ({
+      angle: ((seed + index * 2.1) % (Math.PI * 2)),
+      orbitRadius: 14 + (index % 3) * 7,
+      orbitSpeed: (index % 2 === 0 ? 1 : -1) * (0.85 + (index % 3) * 0.35),
+      size: 1.4 + (index % 2) * 0.8,
+      twinklePhase: seed * 0.7 + index * 1.4,
+    }));
+  }
+
+  function createMagicalLight(config, index) {
+    return {
+      id: index,
+      baseX: config.x,
+      baseY: config.y,
+      x: config.x,
+      y: config.y,
+      colorKey: config.color,
+      palette: LIGHT_PALETTES[config.color],
+      radius: config.radius || 9,
+      auraRadius: config.auraRadius || 64,
+      floatRangeX: 12 + (index % 4) * 5,
+      floatRangeY: 10 + (index % 3) * 5,
+      floatSpeedX: 0.55 + (index % 5) * 0.12,
+      floatSpeedY: 0.7 + (index % 4) * 0.13,
+      pulseSpeed: 1.7 + (index % 3) * 0.45,
+      fadeSpeed: 0.42 + (index % 4) * 0.09,
+      phase: index * 1.37,
+      opacity: 1,
+      pulse: 1,
+      proximity: 0,
+      sparkles: createLightSparkles(5, index * 1.9),
+    };
+  }
+
+  function createMagicalLights() {
+    const lightSpecs = [
+      { x: 435, y: 495, color: "cyan", radius: 9.5, auraRadius: 68 },
+      { x: 215, y: 445, color: "gold", radius: 8.5, auraRadius: 62 },
+      { x: 540, y: 585, color: "blue", radius: 9, auraRadius: 64 },
+      { x: 675, y: 470, color: "cyan", radius: 10, auraRadius: 72 },
+      { x: 790, y: 560, color: "gold", radius: 9, auraRadius: 66 },
+      { x: 920, y: 440, color: "blue", radius: 9.5, auraRadius: 68 },
+      { x: 1060, y: 515, color: "cyan", radius: 9, auraRadius: 64 },
+      { x: 1135, y: 365, color: "gold", radius: 8.5, auraRadius: 62 },
+      { x: 145, y: 290, color: "blue", radius: 8.5, auraRadius: 60 },
+      { x: 380, y: 260, color: "cyan", radius: 9, auraRadius: 66 },
+      { x: 620, y: 235, color: "gold", radius: 9.5, auraRadius: 68 },
+      { x: 875, y: 285, color: "cyan", radius: 8.5, auraRadius: 62 },
+    ];
+
+    return lightSpecs.map((spec, index) => createMagicalLight(spec, index));
+  }
+
+  function updateMagicalLights(dt, timeSec) {
+    const playerCenterX = state.player.x;
+    const playerCenterY = state.player.y - 24;
+    const smoothRate = Math.min(1, dt * 8);
+    let maxProximity = 0;
+
+    for (const light of state.magicalLights) {
+      light.x =
+        light.baseX +
+        Math.sin(timeSec * light.floatSpeedX + light.phase) * light.floatRangeX;
+      light.y =
+        light.baseY +
+        Math.cos(timeSec * light.floatSpeedY + light.phase * 1.2) * light.floatRangeY;
+
+      light.pulse = 0.85 + Math.sin(timeSec * light.pulseSpeed + light.phase) * 0.2;
+      const fadeWave = (Math.sin(timeSec * light.fadeSpeed + light.phase * 0.8) + 1) * 0.5;
+      light.opacity = 0.35 + fadeWave * 0.65;
+
+      for (const sparkle of light.sparkles) {
+        sparkle.angle = (sparkle.angle + sparkle.orbitSpeed * dt) % (Math.PI * 2);
+      }
+
+      let targetProximity = 0;
+      if (state.started) {
+        const dx = playerCenterX - light.x;
+        const dy = playerCenterY - light.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < LIGHT_PROXIMITY_RADIUS) {
+          targetProximity = 1 - dist / LIGHT_PROXIMITY_RADIUS;
+        }
+      }
+
+      light.proximity += (targetProximity - light.proximity) * smoothRate;
+      if (light.proximity > maxProximity) {
+        maxProximity = light.proximity;
+      }
+    }
+
+    state.player.nearLightStrength +=
+      (maxProximity - state.player.nearLightStrength) * smoothRate;
+  }
+
+  function drawMagicalLight(light, timeSec) {
+    const { palette, x, y, radius, auraRadius, pulse, opacity, proximity } = light;
+    const effectiveOpacity = Math.min(1, opacity + proximity * 0.45);
+    const effectiveAura = auraRadius * pulse * (1 + proximity * 0.38);
+
+    ctx.save();
+
+    // Soft additive lighting effect on surrounding dark forest
+    ctx.globalCompositeOperation = "lighter";
+
+    const ambientGlow = ctx.createRadialGradient(x, y, 2, x, y, effectiveAura);
+    ambientGlow.addColorStop(0, `rgba(${palette.core}, ${0.58 * effectiveOpacity})`);
+    ambientGlow.addColorStop(0.28, `rgba(${palette.mid}, ${0.34 * effectiveOpacity})`);
+    ambientGlow.addColorStop(0.65, `rgba(${palette.outer}, ${0.14 * effectiveOpacity})`);
+    ambientGlow.addColorStop(1, `rgba(${palette.outer}, 0)`);
+    ctx.fillStyle = ambientGlow;
+    ctx.beginPath();
+    ctx.arc(x, y, effectiveAura, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Subtle ground illumination when floating near forest floor
+    if (y > 430) {
+      const groundAlpha = 0.14 * effectiveOpacity * (1 + proximity * 0.5);
+      const groundGlow = ctx.createRadialGradient(x, y + 32, 4, x, y + 32, 48);
+      groundGlow.addColorStop(0, `rgba(${palette.mid}, ${groundAlpha})`);
+      groundGlow.addColorStop(1, `rgba(${palette.outer}, 0)`);
+      ctx.fillStyle = groundGlow;
+      ctx.beginPath();
+      ctx.ellipse(x, y + 32, 48, 16, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Inner glowing orb core
+    const coreRadius = radius * (0.9 + pulse * 0.15) * (1 + proximity * 0.25);
+    const coreGlow = ctx.createRadialGradient(x, y, 0.5, x, y, coreRadius * 1.8);
+    coreGlow.addColorStop(0, `rgba(${palette.core}, ${0.95 * effectiveOpacity})`);
+    coreGlow.addColorStop(0.55, `rgba(${palette.mid}, ${0.72 * effectiveOpacity})`);
+    coreGlow.addColorStop(1, `rgba(${palette.outer}, 0)`);
+    ctx.fillStyle = coreGlow;
+    ctx.beginPath();
+    ctx.arc(x, y, coreRadius * 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Orbiting sparkling particles around the light
+    for (const sparkle of light.sparkles) {
+      const orbitDist = sparkle.orbitRadius * (1 + proximity * 0.35);
+      const sx = x + Math.cos(sparkle.angle) * orbitDist;
+      const sy = y + Math.sin(sparkle.angle) * orbitDist * 0.78;
+      const twinkle =
+        0.35 + (Math.sin(timeSec * 4.2 + sparkle.twinklePhase) + 1) * 0.325;
+      const sparkleAlpha = twinkle * effectiveOpacity;
+
+      ctx.fillStyle = `rgba(${palette.sparkle}, ${sparkleAlpha})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sparkle.size * (1 + proximity * 0.3), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Proximity resonance ring when the player approaches the light
+    if (proximity > 0.03) {
+      const ringRadius = 18 + (1 - proximity) * 10 + Math.sin(timeSec * 5) * 2;
+      ctx.strokeStyle = `rgba(${palette.core}, ${0.55 * proximity})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(x, y, ringRadius, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  function drawMagicalLights(lights, timeSec) {
+    for (const light of lights) {
+      drawMagicalLight(light, timeSec);
+    }
+  }
 
   function createForestData() {
     const farTrees = [
@@ -455,14 +653,15 @@
     ctx.ellipse(px, player.y + 14, 22 * shadowScale, 7 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Subtle visibility aura around the explorer
-    const aura = ctx.createRadialGradient(px, py - 24, 6, px, py - 24, 68);
-    aura.addColorStop(0, "rgba(96, 238, 255, 0.28)");
-    aura.addColorStop(0.55, "rgba(59, 130, 246, 0.12)");
+    // Subtle visibility aura around the explorer (boosts when near a magical light)
+    const auraStrength = 1 + player.nearLightStrength * 0.55;
+    const aura = ctx.createRadialGradient(px, py - 24, 6, px, py - 24, 68 * auraStrength);
+    aura.addColorStop(0, `rgba(96, 238, 255, ${0.28 + player.nearLightStrength * 0.16})`);
+    aura.addColorStop(0.55, `rgba(59, 130, 246, ${0.12 + player.nearLightStrength * 0.1})`);
     aura.addColorStop(1, "rgba(59, 130, 246, 0)");
     ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(px, py - 24, 68, 0, Math.PI * 2);
+    ctx.arc(px, py - 24, 68 * auraStrength, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.translate(px, py);
@@ -615,6 +814,7 @@
   }
 
   function renderScene(time) {
+    const timeSec = time * 0.001;
     ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
     drawSkyAndMist(time);
 
@@ -641,6 +841,7 @@
       drawGlowingMushrooms(cluster, time);
     }
 
+    drawMagicalLights(state.magicalLights, timeSec);
     drawPlayer(state.player, time);
 
     for (const tree of state.forest.foreTrees) {
@@ -757,6 +958,7 @@
     state.lastTimestamp = timestamp;
 
     updatePlayer(dt);
+    updateMagicalLights(dt, timestamp * 0.001);
     renderScene(timestamp);
     window.requestAnimationFrame(gameLoop);
   }
@@ -780,6 +982,7 @@
 
   function init() {
     state.forest = createForestData();
+    state.magicalLights = createMagicalLights();
     resizeCanvas();
 
     window.addEventListener("resize", resizeCanvas);
